@@ -8,7 +8,6 @@ use Exception;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use SoapClient;
 use Throwable;
 
 class ArcaFacturacionService
@@ -173,8 +172,13 @@ class ArcaFacturacionService
         $parts = preg_split("/\r?\n\r?\n/", $cmsContent, 2);
         $cmsBase64 = isset($parts[1]) ? trim($parts[1]) : trim($cmsContent);
 
-        $wsaaClient = $this->crearSoapClient($cfg['wsaa_wsdl']);
-        $wsaaResp = $wsaaClient->loginCms(['in0' => $cmsBase64]);
+        $wsaaResp = ArcaSoapTransport::call(
+            $cfg['wsaa_wsdl'],
+            'loginCms',
+            ['in0' => $cmsBase64],
+            ArcaSoapTransport::NS_WSAA,
+            ''
+        );
 
         if (empty($wsaaResp->loginCmsReturn)) {
             throw new Exception('WSAA de ARCA devolvió una respuesta vacía.');
@@ -254,17 +258,20 @@ class ArcaFacturacionService
 
             $cfg = $this->resolverConfiguracion($puntoVenta);
             $auth = $this->obtenerAuthWsaa($cfg);
-            $wsfe = $this->crearSoapClient($cfg['wsfe_wsdl']);
 
             $cbteTipo = $this->resolverTipoComprobante($datos['cbte_tipo'] ?? 6);
             $concepto = (int) ($datos['concepto'] ?? 1); // 1 = Productos
 
             // 1. Consultar el último comprobante autorizado en ARCA (FECompUltimoAutorizado)
-            $ultimoResp = $wsfe->FECompUltimoAutorizado([
-                'Auth'     => $auth,
-                'PtoVta'   => (int) $puntoVenta->numero,
-                'CbteTipo' => $cbteTipo,
-            ]);
+            $ultimoResp = ArcaSoapTransport::call(
+                $cfg['wsfe_wsdl'],
+                'FECompUltimoAutorizado',
+                [
+                    'Auth'     => $auth,
+                    'PtoVta'   => (int) $puntoVenta->numero,
+                    'CbteTipo' => $cbteTipo,
+                ]
+            );
             $ultimoResult = $ultimoResp->FECompUltimoAutorizadoResult ?? null;
             $this->verificarErroresArca($ultimoResult, 'FECompUltimoAutorizado');
 
@@ -355,7 +362,7 @@ class ArcaFacturacionService
             ];
 
             // 5. Enviar solicitud a ARCA WSFEv1
-            $resp = $wsfe->FECAESolicitar($feReq);
+            $resp = ArcaSoapTransport::call($cfg['wsfe_wsdl'], 'FECAESolicitar', $feReq);
             $result = $resp->FECAESolicitarResult ?? null;
             $this->verificarErroresArca($result, 'FECAESolicitar');
 
@@ -412,14 +419,17 @@ class ArcaFacturacionService
         try {
             $cfg = $this->resolverConfiguracion($puntoVenta);
             $auth = $this->obtenerAuthWsaa($cfg);
-            $wsfe = $this->crearSoapClient($cfg['wsfe_wsdl']);
             $tipoNum = $this->resolverTipoComprobante($cbteTipo);
 
-            $resp = $wsfe->FECompUltimoAutorizado([
-                'Auth'     => $auth,
-                'PtoVta'   => (int) $puntoVenta->numero,
-                'CbteTipo' => $tipoNum,
-            ]);
+            $resp = ArcaSoapTransport::call(
+                $cfg['wsfe_wsdl'],
+                'FECompUltimoAutorizado',
+                [
+                    'Auth'     => $auth,
+                    'PtoVta'   => (int) $puntoVenta->numero,
+                    'CbteTipo' => $tipoNum,
+                ]
+            );
             $result = $resp->FECompUltimoAutorizadoResult ?? null;
             $this->verificarErroresArca($result, 'FECompUltimoAutorizado');
 
@@ -451,8 +461,7 @@ class ArcaFacturacionService
 
         try {
             $cfg = $this->resolverConfiguracion($puntoVenta);
-            $wsfe = $this->crearSoapClient($cfg['wsfe_wsdl']);
-            $dummy = $wsfe->FEDummy();
+            $dummy = ArcaSoapTransport::call($cfg['wsfe_wsdl'], 'FEDummy');
             $serverStatus = $dummy->FEDummyResult ?? null;
 
             return [

@@ -7,7 +7,6 @@ use App\Models\Venta;
 use Exception;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
-use SoapClient;
 
 class ArcaWsfeService
 {
@@ -106,18 +105,17 @@ class ArcaWsfeService
         $parts = preg_split("/\r?\n\r?\n/", $cmsContent, 2);
         $cmsBase64 = isset($parts[1]) ? trim($parts[1]) : trim($cmsContent);
 
-        // Llamar a WSAA por SOAP
+        // Llamar a WSAA por SOAP (nativo o HTTP/cURL si ext-soap no está habilitada)
         $wsaaUrl = ($ambiente === 'produccion') ? self::WSAA_PROD : self::WSAA_HOMO;
-        $client = new SoapClient($wsaaUrl, [
-            'soap_version'       => SOAP_1_2,
-            'trace'              => 1,
-            'exceptions'         => 1,
-            'cache_wsdl'         => WSDL_CACHE_NONE,
-            'connection_timeout' => 15,
-        ]);
 
         try {
-            $responseXml = $client->loginCms(['in0' => $cmsBase64]);
+            $responseXml = ArcaSoapTransport::call(
+                $wsaaUrl,
+                'loginCms',
+                ['in0' => $cmsBase64],
+                ArcaSoapTransport::NS_WSAA,
+                ''
+            );
             $xml = simplexml_load_string($responseXml->loginCmsReturn);
             $token = (string) $xml->credentials->token;
             $sign = (string) $xml->credentials->sign;
@@ -195,13 +193,6 @@ class ArcaWsfeService
         $ambiente = $config['ambiente'] ?? 'homologacion';
         $wsdl = ($ambiente === 'produccion') ? self::WSFE_PROD : self::WSFE_HOMO;
 
-        $client = new SoapClient($wsdl, [
-            'soap_version'       => SOAP_1_2,
-            'trace'              => 1,
-            'exceptions'         => 1,
-            'connection_timeout' => 20,
-        ]);
-
         $authHeader = [
             'Token' => $auth['token'],
             'Sign'  => $auth['sign'],
@@ -209,7 +200,7 @@ class ArcaWsfeService
         ];
 
         // 1. Obtener el último comprobante autorizado
-        $ultimoResp = $client->FECompUltimoAutorizado([
+        $ultimoResp = ArcaSoapTransport::call($wsdl, 'FECompUltimoAutorizado', [
             'Auth'     => $authHeader,
             'PtoVta'   => (int) $pv->numero,
             'CbteTipo' => $tipoCbte,
@@ -296,7 +287,7 @@ class ArcaWsfeService
             ],
         ];
 
-        $solicitud = $client->FECAESolicitar($feReq);
+        $solicitud = ArcaSoapTransport::call($wsdl, 'FECAESolicitar', $feReq);
         $res = $solicitud->FECAESolicitarResult;
 
         if (isset($res->FeDetResp->FECAEDetResponse)) {
@@ -395,13 +386,6 @@ class ArcaWsfeService
         $ambiente = $config['ambiente'] ?? 'homologacion';
         $wsdl = ($ambiente === 'produccion') ? self::WSFE_PROD : self::WSFE_HOMO;
 
-        $client = new SoapClient($wsdl, [
-            'soap_version'       => SOAP_1_2,
-            'trace'              => 1,
-            'exceptions'         => 1,
-            'connection_timeout' => 20,
-        ]);
-
         $authHeader = [
             'Token' => $auth['token'],
             'Sign'  => $auth['sign'],
@@ -409,7 +393,7 @@ class ArcaWsfeService
         ];
 
         // Obtener último número de NC
-        $ultimoResp = $client->FECompUltimoAutorizado([
+        $ultimoResp = ArcaSoapTransport::call($wsdl, 'FECompUltimoAutorizado', [
             'Auth'     => $authHeader,
             'PtoVta'   => (int) $pv->numero,
             'CbteTipo' => $tipoNotaCredito,
@@ -491,7 +475,7 @@ class ArcaWsfeService
             ],
         ];
 
-        $solicitud = $client->FECAESolicitar($feReq);
+        $solicitud = ArcaSoapTransport::call($wsdl, 'FECAESolicitar', $feReq);
         $res = $solicitud->FECAESolicitarResult;
 
         if (isset($res->FeDetResp->FECAEDetResponse)) {
@@ -553,14 +537,7 @@ class ArcaWsfeService
         $ambiente = $config['ambiente'] ?? 'homologacion';
         $wsdl = ($ambiente === 'produccion') ? self::WSFE_PROD : self::WSFE_HOMO;
 
-        $client = new SoapClient($wsdl, [
-            'soap_version'       => SOAP_1_2,
-            'trace'              => 1,
-            'exceptions'         => 1,
-            'connection_timeout' => 15,
-        ]);
-
-        $dummy = $client->FEDummy();
+        $dummy = ArcaSoapTransport::call($wsdl, 'FEDummy');
         $app = $dummy->FEDummyResult->AppServer ?? 'OK';
         $db = $dummy->FEDummyResult->DbServer ?? 'OK';
         $authStatus = $dummy->FEDummyResult->AuthServer ?? 'OK';
