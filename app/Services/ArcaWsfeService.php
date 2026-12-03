@@ -12,8 +12,8 @@ use SoapClient;
 class ArcaWsfeService
 {
     // URLs de Web Services de ARCA / AFIP
-    protected const WSAA_HOMO = 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms';
-    protected const WSAA_PROD = 'https://wsaa.afip.gov.ar/ws/services/LoginCms';
+    protected const WSAA_HOMO = 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms?WSDL';
+    protected const WSAA_PROD = 'https://wsaa.afip.gov.ar/ws/services/LoginCms?WSDL';
 
     protected const WSFE_HOMO = 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx?WSDL';
     protected const WSFE_PROD = 'https://servicios1.afip.gov.ar/wsfev1/service.asmx?WSDL';
@@ -49,7 +49,7 @@ class ArcaWsfeService
             File::makeDirectory($cacheDir, 0755, true);
         }
 
-        $cacheFile = "{$cacheDir}/token_{$cuit}_{$ambiente}.json";
+        $cacheFile = "{$cacheDir}/TA_{$cuit}_{$ambiente}_wsfe.json";
         if (File::exists($cacheFile)) {
             $cached = json_decode(File::get($cacheFile), true);
             if ($cached && isset($cached['expiration']) && strtotime($cached['expiration']) > (time() + 600)) {
@@ -103,17 +103,16 @@ class ArcaWsfeService
         @unlink($tempCms);
 
         // Extraer contenido base64 del archivo DER/CMS generado
-        $parts = explode("\n\n", $cmsContent, 2);
+        $parts = preg_split("/\r?\n\r?\n/", $cmsContent, 2);
         $cmsBase64 = isset($parts[1]) ? trim($parts[1]) : trim($cmsContent);
 
         // Llamar a WSAA por SOAP
         $wsaaUrl = ($ambiente === 'produccion') ? self::WSAA_PROD : self::WSAA_HOMO;
-        $client = new SoapClient(null, [
-            'location'           => $wsaaUrl,
-            'uri'                => 'http://wsaa.view.sua.dvadac.desein.afip.gov',
+        $client = new SoapClient($wsaaUrl, [
             'soap_version'       => SOAP_1_2,
             'trace'              => 1,
             'exceptions'         => 1,
+            'cache_wsdl'         => WSDL_CACHE_NONE,
             'connection_timeout' => 15,
         ]);
 
@@ -252,20 +251,21 @@ class ArcaWsfeService
         $fechaYmd = date('Ymd');
 
         $regFe = [
-            'Concepto'   => $concepto,
-            'DocTipo'    => $docTipo,
-            'DocNro'     => $docNro,
-            'CbteDesde'  => $nroCbte,
-            'CbteHasta'  => $nroCbte,
-            'CbteFch'    => $fechaYmd,
-            'ImpTotal'   => $total,
-            'ImpTotConc' => 0.00,
-            'ImpNeto'    => $neto,
-            'ImpOpEx'    => $opEx,
-            'ImpTrib'    => 0.00,
-            'ImpIVA'     => $iva,
-            'MonId'      => 'PES',
-            'MonCotiz'   => 1,
+            'Concepto'               => $concepto,
+            'DocTipo'                => $docTipo,
+            'DocNro'                 => $docNro,
+            'CbteDesde'              => $nroCbte,
+            'CbteHasta'              => $nroCbte,
+            'CbteFch'                => $fechaYmd,
+            'ImpTotal'               => $total,
+            'ImpTotConc'             => 0.00,
+            'ImpNeto'                => $neto,
+            'ImpOpEx'                => $opEx,
+            'ImpTrib'                => 0.00,
+            'ImpIVA'                 => $iva,
+            'MonId'                  => 'PES',
+            'MonCotiz'               => 1,
+            'CondicionIVAReceptorId' => ($tipoCbte === 1 ? 1 : 5),
         ];
 
         // En operaciones gravadas con IVA > 0 se informa el desglose de alícuotas
@@ -439,21 +439,22 @@ class ArcaWsfeService
         }
 
         $regFe = [
-            'Concepto'   => 1,
-            'DocTipo'    => $docTipo,
-            'DocNro'     => $docNro,
-            'CbteDesde'  => $nroCbte,
-            'CbteHasta'  => $nroCbte,
-            'CbteFch'    => date('Ymd'),
-            'ImpTotal'   => $total,
-            'ImpTotConc' => 0.00,
-            'ImpNeto'    => $neto,
-            'ImpOpEx'    => $opEx,
-            'ImpTrib'    => 0.00,
-            'ImpIVA'     => $iva,
-            'MonId'      => 'PES',
-            'MonCotiz'   => 1,
-            'CbtesAsoc'  => [
+            'Concepto'               => 1,
+            'DocTipo'                => $docTipo,
+            'DocNro'                 => $docNro,
+            'CbteDesde'              => $nroCbte,
+            'CbteHasta'              => $nroCbte,
+            'CbteFch'                => date('Ymd'),
+            'ImpTotal'               => $total,
+            'ImpTotConc'             => 0.00,
+            'ImpNeto'                => $neto,
+            'ImpOpEx'                => $opEx,
+            'ImpTrib'                => 0.00,
+            'ImpIVA'                 => $iva,
+            'MonId'                  => 'PES',
+            'MonCotiz'               => 1,
+            'CondicionIVAReceptorId' => ($tipoNotaCredito === 3 ? 1 : 5),
+            'CbtesAsoc'              => [
                 'CbteAsoc' => [
                     [
                         'Tipo'   => $tipoCbteOriginal,
@@ -598,9 +599,11 @@ class ArcaWsfeService
     protected function resolverRutaArchivo(?string $path): ?string
     {
         if (!$path) return null;
-        if (File::exists($path)) return $path;
+        if (File::isFile($path)) return $path;
         $storagePath = storage_path('app/' . ltrim($path, '/\\'));
-        if (File::exists($storagePath)) return $storagePath;
+        if (File::isFile($storagePath)) return $storagePath;
+        $privatePath = storage_path('app/private/' . ltrim($path, '/\\'));
+        if (File::isFile($privatePath)) return $privatePath;
         return null;
     }
 }
