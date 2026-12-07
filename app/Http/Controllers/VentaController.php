@@ -2810,7 +2810,12 @@ class VentaController extends Controller
                     'tipo_comprobante'    => $tipoNc,
                     'fecha'               => now(),
                     'medio_pago'          => $ncEsFiscal
-                        ? ($destinoFavor === 'efectivo' ? 'efectivo' : ($destinoFavor === 'cuenta_corriente' ? 'cuenta_corriente' : 'saldo_a_favor'))
+                        ? match ($destinoFavor) {
+                            'efectivo'         => 'efectivo',
+                            'cuenta_corriente' => 'cuenta_corriente',
+                            'saldo_a_favor'    => 'saldo_a_favor',
+                            default            => 'cambio',
+                        }
                         : 'cambio',
                     'pagos'               => [[
                         'medio_pago' => $ncEsFiscal ? $destinoFavor : 'cambio',

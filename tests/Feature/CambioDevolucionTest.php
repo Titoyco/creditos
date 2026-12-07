@@ -543,4 +543,148 @@ class CambioDevolucionTest extends TestCase
         $response->assertSee("abrirModalRecuento(prod, cantFinal, faltante, 'cambio_lleva')", false);
         $response->assertSee('validarItemCambioLleva', false);
     }
+
+    public function test_migracion_recupera_venta_por_cambio_de_nc_00009_00000001_sin_duplicar_stock(): void
+    {
+        $botin = Producto::create([
+            'codigo' => '334000005006',
+            'codigo_barra' => '334000005006',
+            'descripcion' => 'BOTIN ADULTO 37/45 MICROTAPONES JAGUAR',
+            'precio_costo' => 30000,
+            'precio_venta' => 65000,
+            'controla_stock' => true,
+            'activo' => true,
+        ]);
+        ProductoStock::updateOrCreate(
+            ['producto_id' => $botin->id, 'sucursal_id' => $this->sucursal->id],
+            ['stock' => 0, 'precio_venta' => 65000]
+        );
+
+        // Simular estado exacto en producción de NC-00009-00000001 creada antes del fix
+        $nc = Venta::create([
+            'id_sucursal' => $this->sucursal->id,
+            'id_usuario' => $this->user->id,
+            'id_cliente' => null,
+            'id_caja_sesion' => $this->caja->id,
+            'cliente_nombre' => 'CONSUMIDOR FINAL',
+            'punto_venta' => 9,
+            'numero_factura' => 1,
+            'comprobante' => 'NC-00009-00000001',
+            'tipo_comprobante' => 'NOTA_CREDITO_B',
+            'fecha' => '2026-12-07 12:15:00',
+            'medio_pago' => 'saldo_a_favor',
+            'subtotal' => 130500,
+            'descuento' => 130000,
+            'total' => 500,
+            'estado' => 'completada',
+            'observaciones' => 'CAMBIO DIRECTO | Devuelve: 3 prendas | Lleva: 2x BOTIN ADULTO 37/45 MICROTAPONES JAGUAR',
+            'datos_fiscales' => [
+                'es_cambio_directo' => true,
+                'total_devuelve' => 130500,
+                'total_lleva' => 130000,
+                'diferencia' => -500,
+                'items_lleva' => [[
+                    'id_producto' => $botin->id,
+                    'codigo_producto' => '334000005006',
+                    'descripcion' => 'BOTIN ADULTO 37/45 MICROTAPONES JAGUAR',
+                    'cantidad' => 2,
+                    'precio_unitario' => 65000,
+                    'subtotal' => 130000,
+                ]],
+            ],
+        ]);
+
+        // Ejecutar migración de recuperación (y verificar idempotencia ejecutándola dos veces)
+        $migration = require database_path('migrations/2026_12_07_150000_recover_cambio_directo_ventas.php');
+        $migration->up();
+        $migration->up();
+
+        $nc->refresh();
+        $this->assertEquals('efectivo', $nc->medio_pago);
+        $this->assertNotEmpty($nc->datos_fiscales['cambio_venta_vinculada_id']);
+
+        $ventaRec = Venta::with('items')->findOrFail($nc->datos_fiscales['cambio_venta_vinculada_id']);
+        $this->assertStringStartsWith('CAM-00009-', $ventaRec->comprobante);
+        $this->assertEquals(130000.0, (float) $ventaRec->subtotal);
+        $this->assertEquals(130000.0, (float) $ventaRec->descuento);
+        $this->assertEquals(0.0, (float) $ventaRec->total);
+        $this->assertCount(1, $ventaRec->items);
+        $this->assertEquals(2.0, (float) $ventaRec->items->first()->cantidad);
+        $this->assertEquals('BOTIN ADULTO 37/45 MICROTAPONES JAGUAR', $ventaRec->items->first()->descripcion);
+
+        // No debe haberse vuelto a descontar stock (sigue en 0)
+        $this->assertEquals(0.0, (float) ProductoStock::where('producto_id', $botin->id)->where('sucursal_id', $this->sucursal->id)->value('stock'));
+
+        // Debe haberse registrado el retiro de $500 en efectivo exactamente una vez
+        $this->assertEquals(1, CajaMovimiento::where('id_caja_sesion', $this->caja->id)->where('comprobante', 'NC-00009-00000001')->where('tipo', 'retiro')->where('monto', 500)->count());
+    }
+
+    public function test_stock_menu_recuento_y_historial_movimientos_de_producto(): void
+    {
+        // 1. Verificar menú desplegable en listado de stock
+        $indexResp = $this->actingAs($this->user)->get(route('productos.index', ['search' => $this->productoSinStock->codigo]));
+        $indexResp->assertStatus(200);
+        $indexResp->assertSee('Ajustar Stock por Recuento');
+        $indexResp->assertSee('Ver Historial de Movimientos');
+
+        // 2. Ajustar stock por recuento (modo fijar: de 0 a 4 unidades)
+        $recResp = $this->actingAs($this->user)->postJson(route('productos.recuento', $this->productoSinStock->id), [
+            'sucursal_id' => $this->sucursal->id,
+            'modo' => 'fijar',
+            'cantidad' => 4,
+            'motivo' => 'Recuento físico en salón (artículo no estaba cargado)',
+        ]);
+        $recResp->assertStatus(200);
+        $recResp->assertJson([
+            'success' => true,
+            'stock_anterior' => 0,
+            'stock_nuevo' => 4,
+            'diferencia' => 4,
+        ]);
+
+        // 3. Registrar una venta de 1 unidad para que figure con factura en el historial
+        $ventaResp = $this->actingAs($this->user)->postJson(route('ventas.store'), [
+            'id_sucursal' => $this->sucursal->id,
+            'cliente_nombre' => 'CONSUMIDOR FINAL',
+            'medio_pago' => 'efectivo',
+            'items' => [[
+                'id_producto' => $this->productoSinStock->id,
+                'codigo_producto' => $this->productoSinStock->codigo,
+                'descripcion' => $this->productoSinStock->descripcion,
+                'cantidad' => 1,
+                'precio_unitario' => 22000,
+            ]],
+        ]);
+        $ventaResp->assertStatus(200);
+        $ventaId = $ventaResp->json('venta_id');
+        $comprobanteVenta = $ventaResp->json('comprobante');
+
+        // 4. Consultar historial de movimientos del producto
+        $histResp = $this->actingAs($this->user)->getJson(route('productos.historial-movimientos', $this->productoSinStock->id));
+        $histResp->assertStatus(200);
+        $histResp->assertJson([
+            'success' => true,
+            'resumen' => [
+                'total_vendido' => 1,
+                'total_recuentos' => 1,
+                'neto_recuentos' => 4,
+            ],
+        ]);
+
+        $movs = $histResp->json('movimientos');
+        $this->assertCount(2, $movs);
+        $ventaMov = collect($movs)->firstWhere('categoria', 'venta');
+        $recuentoMov = collect($movs)->firstWhere('categoria', 'correccion');
+
+        $this->assertNotNull($ventaMov);
+        $this->assertEquals($comprobanteVenta, $ventaMov['comprobante']);
+        $this->assertStringContainsString('/ventas/' . $ventaId, $ventaMov['comprobante_url']);
+        $this->assertEquals(-1, $ventaMov['cantidad']);
+        $this->assertEquals(3, $ventaMov['stock_nuevo']);
+
+        $this->assertNotNull($recuentoMov);
+        $this->assertEquals('Recuento / Ajuste', $recuentoMov['label']);
+        $this->assertEquals(4, $recuentoMov['cantidad']);
+        $this->assertEquals(4, $recuentoMov['stock_nuevo']);
+    }
 }
