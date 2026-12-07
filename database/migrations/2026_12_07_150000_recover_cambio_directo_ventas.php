@@ -83,169 +83,168 @@ return new class extends Migration
             $totalLleva = round($totalLleva, 2);
 
             $pvNumero = (int) ($nc->punto_venta ?: $nc->id_sucursal ?: 1);
-            $maxNum = (int) DB::table('ventas')
-                ->where('id_sucursal', $nc->id_sucursal)
-                ->max('numero_factura');
-            $numVenta = $maxNum + 1;
-            $comprobanteVenta = sprintf('CAM-%05d-%08d', $pvNumero, $numVenta);
 
-            // Actualizar contador interno de la sucursal si existe la columna
-            if (Schema::hasTable('sucursales') && Schema::hasColumn('sucursales', 'ultimo_numero_comprobante')) {
-                DB::table('sucursales')
-                    ->where('id', $nc->id_sucursal)
-                    ->where('ultimo_numero_comprobante', '<', $numVenta)
-                    ->update(['ultimo_numero_comprobante' => $numVenta]);
-            }
-
-            $now = now();
-            $ventaCambioId = DB::table('ventas')->insertGetId([
-                'id_sucursal'         => $nc->id_sucursal,
-                'id_punto_venta'      => $nc->id_punto_venta,
-                'tipo_emision'        => null,
-                'id_usuario'          => $nc->id_usuario,
-                'id_cliente'          => $nc->id_cliente,
-                'id_caja_sesion'      => $nc->id_caja_sesion,
-                'cliente_nombre'      => $nc->cliente_nombre ?: 'CONSUMIDOR FINAL',
-                'cliente_documento'   => $nc->cliente_documento,
-                'punto_venta'         => $pvNumero,
-                'numero_factura'      => $numVenta,
-                'comprobante'         => $comprobanteVenta,
-                'tipo_comprobante'    => 'REMITO',
-                'fecha'               => $nc->fecha,
-                'medio_pago'          => 'cambio',
-                'id_medio_pago'       => null,
-                'pagos'               => json_encode([[
-                    'medio_pago' => 'cambio',
-                    'nombre'     => "Cubierto por NC {$nc->comprobante}",
-                    'monto'      => 0,
-                    'tipo_base'  => 'otro',
-                ]]),
-                'numero_cupon'        => null,
-                'subtotal'            => $totalLleva,
-                'recargo'             => 0,
-                'descuento'           => $totalLleva,
-                'total'               => 0.00,
-                'id_credito'          => null,
-                'cuotas_credito'      => null,
-                'valor_cuota_credito' => null,
-                'estado'              => 'completada',
-                'observaciones'       => $nc->observaciones,
-                'datos_fiscales'      => json_encode([
-                    'es_cambio_directo'               => true,
-                    'rol_cambio'                      => 'venta_cambio',
-                    'recuperada_automaticamente'      => true,
-                    'cambio_nc_vinculada_id'          => $nc->id,
-                    'cambio_nc_vinculada_comprobante' => $nc->comprobante,
-                    'total_devuelve'                  => (float) ($df['total_devuelve'] ?? $nc->subtotal),
-                    'total_lleva'                     => $totalLleva,
-                    'diferencia'                      => (float) ($df['diferencia'] ?? -((float) $nc->total)),
-                    'items_devuelve'                  => $df['items_devuelve'] ?? [],
-                    'items_lleva'                     => $itemsLleva,
-                ]),
-                'created_at'          => $nc->created_at ?? $now,
-                'updated_at'          => $now,
-            ]);
-
-            foreach ($itemsLleva as $itL) {
-                $prodId = $itL['id_producto'] ?? null;
-                if (!$prodId && !empty($itL['codigo_producto']) && Schema::hasTable('productos')) {
-                    $prodId = DB::table('productos')
-                        ->where('codigo', $itL['codigo_producto'])
-                        ->orWhere('codigo_barra', $itL['codigo_producto'])
-                        ->value('id');
+            DB::transaction(function () use ($nc, $df, $itemsLleva, $totalLleva, $pvNumero) {
+                $numVenta = 1;
+                if (Schema::hasTable('sucursales') && Schema::hasColumn('sucursales', 'ultimo_comprobante')) {
+                    DB::table('sucursales')->where('id', $nc->id_sucursal)->increment('ultimo_comprobante');
+                    $numVenta = (int) (DB::table('sucursales')->where('id', $nc->id_sucursal)->value('ultimo_comprobante') ?: 1);
+                } else {
+                    $maxNum = (int) DB::table('ventas')->where('id_sucursal', $nc->id_sucursal)->max('numero_factura');
+                    $numVenta = $maxNum + 1;
                 }
+                $comprobanteVenta = sprintf('CAM-%05d-%08d', $pvNumero, $numVenta);
 
-                DB::table('venta_items')->insert([
-                    'id_venta'             => $ventaCambioId,
-                    'id_producto'          => $prodId,
-                    'codigo_producto'      => $itL['codigo_producto'] ?? null,
-                    'descripcion'          => $itL['descripcion'] ?? 'Artículo por Cambio',
-                    'cantidad'             => $itL['cantidad'],
-                    'precio_unitario'      => $itL['precio_unitario'],
-                    'descuento_porcentaje' => 0,
-                    'descuento'            => 0,
-                    'subtotal'             => $itL['subtotal'],
-                    'descuenta_stock'      => true,
-                    'created_at'           => $nc->created_at ?? $now,
-                    'updated_at'           => $now,
+                $now = now();
+                $ventaCambioId = DB::table('ventas')->insertGetId([
+                    'id_sucursal'         => $nc->id_sucursal,
+                    'id_punto_venta'      => $nc->id_punto_venta,
+                    'tipo_emision'        => null,
+                    'id_usuario'          => $nc->id_usuario,
+                    'id_cliente'          => $nc->id_cliente,
+                    'id_caja_sesion'      => $nc->id_caja_sesion,
+                    'cliente_nombre'      => $nc->cliente_nombre ?: 'CONSUMIDOR FINAL',
+                    'cliente_documento'   => $nc->cliente_documento,
+                    'punto_venta'         => $pvNumero,
+                    'numero_factura'      => $numVenta,
+                    'comprobante'         => $comprobanteVenta,
+                    'tipo_comprobante'    => 'REMITO',
+                    'fecha'               => $nc->fecha,
+                    'medio_pago'          => 'cambio',
+                    'id_medio_pago'       => null,
+                    'pagos'               => json_encode([[
+                        'medio_pago' => 'cambio',
+                        'nombre'     => "Cubierto por NC {$nc->comprobante}",
+                        'monto'      => 0,
+                        'tipo_base'  => 'otro',
+                    ]]),
+                    'numero_cupon'        => null,
+                    'subtotal'            => $totalLleva,
+                    'recargo'             => 0,
+                    'descuento'           => $totalLleva,
+                    'total'               => 0.00,
+                    'id_credito'          => null,
+                    'cuotas_credito'      => null,
+                    'valor_cuota_credito' => null,
+                    'estado'              => 'completada',
+                    'observaciones'       => $nc->observaciones,
+                    'datos_fiscales'      => json_encode([
+                        'es_cambio_directo'               => true,
+                        'rol_cambio'                      => 'venta_cambio',
+                        'recuperada_automaticamente'      => true,
+                        'cambio_nc_vinculada_id'          => $nc->id,
+                        'cambio_nc_vinculada_comprobante' => $nc->comprobante,
+                        'total_devuelve'                  => (float) ($df['total_devuelve'] ?? $nc->subtotal),
+                        'total_lleva'                     => $totalLleva,
+                        'diferencia'                      => (float) ($df['diferencia'] ?? -((float) $nc->total)),
+                        'items_devuelve'                  => $df['items_devuelve'] ?? [],
+                        'items_lleva'                     => $itemsLleva,
+                    ]),
+                    'created_at'          => $nc->created_at ?? $now,
+                    'updated_at'          => $now,
                 ]);
 
-                // Actualizar última venta en el producto si la fecha es posterior
-                if ($prodId && Schema::hasTable('productos')) {
-                    $prod = DB::table('productos')->where('id', $prodId)->first();
-                    if ($prod) {
-                        $updProd = [];
-                        if (Schema::hasColumn('productos', 'fecha_ultima_venta')) {
-                            if (empty($prod->fecha_ultima_venta) || (string) $prod->fecha_ultima_venta < (string) $nc->fecha) {
-                                $updProd['fecha_ultima_venta'] = $nc->fecha;
+                foreach ($itemsLleva as $itL) {
+                    $prodId = $itL['id_producto'] ?? null;
+                    if (!$prodId && !empty($itL['codigo_producto']) && Schema::hasTable('productos')) {
+                        $prodId = DB::table('productos')
+                            ->where('codigo', $itL['codigo_producto'])
+                            ->orWhere('codigo_barra', $itL['codigo_producto'])
+                            ->value('id');
+                    }
+
+                    DB::table('venta_items')->insert([
+                        'id_venta'             => $ventaCambioId,
+                        'id_producto'          => $prodId,
+                        'codigo_producto'      => $itL['codigo_producto'] ?? null,
+                        'descripcion'          => $itL['descripcion'] ?? 'Artículo por Cambio',
+                        'cantidad'             => $itL['cantidad'],
+                        'precio_unitario'      => $itL['precio_unitario'],
+                        'descuento_porcentaje' => 0,
+                        'descuento'            => 0,
+                        'subtotal'             => $itL['subtotal'],
+                        'descuenta_stock'      => true,
+                        'created_at'           => $nc->created_at ?? $now,
+                        'updated_at'           => $now,
+                    ]);
+
+                    // Actualizar última venta en el producto si la fecha es posterior
+                    if ($prodId && Schema::hasTable('productos')) {
+                        $prod = DB::table('productos')->where('id', $prodId)->first();
+                        if ($prod) {
+                            $updProd = [];
+                            if (Schema::hasColumn('productos', 'fecha_ultima_venta')) {
+                                if (empty($prod->fecha_ultima_venta) || (string) $prod->fecha_ultima_venta < (string) $nc->fecha) {
+                                    $updProd['fecha_ultima_venta'] = $nc->fecha;
+                                }
+                            }
+                            if (!empty($updProd)) {
+                                DB::table('productos')->where('id', $prodId)->update($updProd);
                             }
                         }
-                        if (!empty($updProd)) {
-                            DB::table('productos')->where('id', $prodId)->update($updProd);
+                    }
+                }
+
+                // Re-vincular movimientos de salida ('venta') que habían quedado apuntando a la NC
+                if (Schema::hasTable('productos_movimientos')) {
+                    DB::table('productos_movimientos')
+                        ->where('referencia_type', 'App\\Models\\Venta')
+                        ->where('referencia_id', $nc->id)
+                        ->where('tipo', 'venta')
+                        ->update([
+                            'referencia_id' => $ventaCambioId,
+                            'comprobante'   => $comprobanteVenta,
+                            'motivo'        => "Entrega por Cambio Directo ({$comprobanteVenta})",
+                        ]);
+                }
+
+                // Actualizar datos fiscales de la NC para dejarla vinculada a la venta recuperada
+                $df['es_cambio_directo'] = true;
+                $df['rol_cambio'] = 'nota_credito_devolucion';
+                $df['cambio_venta_vinculada_id'] = $ventaCambioId;
+                $df['cambio_venta_vinculada_comprobante'] = $comprobanteVenta;
+
+                $updNc = [
+                    'datos_fiscales' => json_encode($df),
+                    'updated_at'     => $now,
+                ];
+
+                // Corregir medio de pago en NC-00009-00000001 (Consumidor Final con $500 devueltos en efectivo)
+                if ($nc->comprobante === 'NC-00009-00000001' && is_null($nc->id_cliente) && $nc->medio_pago === 'saldo_a_favor' && (float) $nc->total > 0) {
+                    $df['destino_favor'] = 'efectivo';
+                    $updNc['datos_fiscales'] = json_encode($df);
+                    $updNc['medio_pago'] = 'efectivo';
+                    $updNc['pagos'] = json_encode([[
+                        'medio_pago' => 'efectivo',
+                        'nombre'     => 'Devuelto en Efectivo',
+                        'monto'      => (float) $nc->total,
+                        'tipo_base'  => 'efectivo',
+                    ]]);
+
+                    if ($nc->id_caja_sesion && Schema::hasTable('cajas_movimientos')) {
+                        $yaExisteRetiro = DB::table('cajas_movimientos')
+                            ->where('id_caja_sesion', $nc->id_caja_sesion)
+                            ->where('comprobante', $nc->comprobante)
+                            ->where('tipo', 'retiro')
+                            ->exists();
+
+                        if (!$yaExisteRetiro) {
+                            DB::table('cajas_movimientos')->insert([
+                                'id_caja_sesion' => $nc->id_caja_sesion,
+                                'id_usuario'     => $nc->id_usuario ?? 1,
+                                'tipo'           => 'retiro',
+                                'monto'          => (float) $nc->total,
+                                'motivo'         => "Devolución efectivo en Cambio Directo ({$nc->comprobante})",
+                                'comprobante'    => $nc->comprobante,
+                                'created_at'     => $nc->created_at ?? $now,
+                                'updated_at'     => $now,
+                            ]);
                         }
                     }
                 }
-            }
 
-            // Re-vincular movimientos de salida ('venta') que habían quedado apuntando a la NC
-            if (Schema::hasTable('productos_movimientos')) {
-                DB::table('productos_movimientos')
-                    ->where('referencia_type', 'App\\Models\\Venta')
-                    ->where('referencia_id', $nc->id)
-                    ->where('tipo', 'venta')
-                    ->update([
-                        'referencia_id' => $ventaCambioId,
-                        'comprobante'   => $comprobanteVenta,
-                        'motivo'        => "Entrega por Cambio Directo ({$comprobanteVenta})",
-                    ]);
-            }
-
-            // Actualizar datos fiscales de la NC para dejarla vinculada a la venta recuperada
-            $df['es_cambio_directo'] = true;
-            $df['rol_cambio'] = 'nota_credito_devolucion';
-            $df['cambio_venta_vinculada_id'] = $ventaCambioId;
-            $df['cambio_venta_vinculada_comprobante'] = $comprobanteVenta;
-
-            $updNc = [
-                'datos_fiscales' => json_encode($df),
-                'updated_at'     => $now,
-            ];
-
-            // Corregir medio de pago en NC-00009-00000001 (Consumidor Final con $500 devueltos en efectivo)
-            if ($nc->comprobante === 'NC-00009-00000001' && is_null($nc->id_cliente) && $nc->medio_pago === 'saldo_a_favor' && (float) $nc->total > 0) {
-                $df['destino_favor'] = 'efectivo';
-                $updNc['datos_fiscales'] = json_encode($df);
-                $updNc['medio_pago'] = 'efectivo';
-                $updNc['pagos'] = json_encode([[
-                    'medio_pago' => 'efectivo',
-                    'nombre'     => 'Devuelto en Efectivo',
-                    'monto'      => (float) $nc->total,
-                    'tipo_base'  => 'efectivo',
-                ]]);
-
-                if ($nc->id_caja_sesion && Schema::hasTable('cajas_movimientos')) {
-                    $yaExisteRetiro = DB::table('cajas_movimientos')
-                        ->where('id_caja_sesion', $nc->id_caja_sesion)
-                        ->where('comprobante', $nc->comprobante)
-                        ->where('tipo', 'retiro')
-                        ->exists();
-
-                    if (!$yaExisteRetiro) {
-                        DB::table('cajas_movimientos')->insert([
-                            'id_caja_sesion' => $nc->id_caja_sesion,
-                            'id_usuario'     => $nc->id_usuario ?? 1,
-                            'tipo'           => 'retiro',
-                            'monto'          => (float) $nc->total,
-                            'motivo'         => "Devolución efectivo en Cambio Directo ({$nc->comprobante})",
-                            'comprobante'    => $nc->comprobante,
-                            'created_at'     => $nc->created_at ?? $now,
-                            'updated_at'     => $now,
-                        ]);
-                    }
-                }
-            }
-
-            DB::table('ventas')->where('id', $nc->id)->update($updNc);
+                DB::table('ventas')->where('id', $nc->id)->update($updNc);
+            });
         }
     }
 
