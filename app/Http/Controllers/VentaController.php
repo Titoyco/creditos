@@ -92,7 +92,7 @@ class VentaController extends Controller
         $provinciaActivaId = $sucursalActiva?->id_provincia ?? 2;
         $provinciaActivaNombre = $provinciaActivaId === 2 ? 'Tierra del Fuego' : 'Chubut';
 
-        $query = Venta::with(['sucursal', 'cliente', 'credito', 'usuario']);
+        $query = Venta::with(['sucursal', 'cliente', 'credito', 'usuario', 'items']);
 
         // 1. Filtro por Sucursal o Jurisdicción Provincial
         $filtroSucursal = $request->get('sucursal');
@@ -187,15 +187,17 @@ class VentaController extends Controller
         $totalFiltrado = (float) $kpisQuery->sum('total');
         $cantidadFiltrada = $kpisQuery->count();
 
-        // Totales globales de la sucursal activa
+        // Totales globales de la sucursal activa (excluye anuladas, presupuestos, remitos y notas de crédito)
         $facturadoHoy = (float) Venta::where('id_sucursal', $sucursalActiva?->id)
             ->whereDate('fecha', $hoy)
-            ->where('estado', '!=', 'anulada')
+            ->where('estado', 'completada')
+            ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
             ->sum('total');
 
         $facturadoMes = (float) Venta::where('id_sucursal', $sucursalActiva?->id)
             ->whereDate('fecha', '>=', $mesInicio)
-            ->where('estado', '!=', 'anulada')
+            ->where('estado', 'completada')
+            ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
             ->sum('total');
 
         $ventas = $query->paginate(20)->withQueryString();
@@ -272,28 +274,99 @@ class VentaController extends Controller
         // Medios de pago activos para el mostrador
         $mediosPago = \App\Models\MedioPago::activos()->get();
 
-        // Carga opcional de presupuesto existente para facturar o transformar
+        // Carga opcional de presupuesto existente (completo o selección parcial de artículos) respetando precios congelados
         $presupuestoInicial = null;
         if ($request->filled('presupuesto_id')) {
             $presupuestoModel = Venta::with(['items.producto', 'cliente'])->find($request->presupuesto_id);
-            if ($presupuestoModel) {
+            if ($presupuestoModel && $presupuestoModel->isPresupuesto() && $presupuestoModel->estado !== 'anulada') {
                 $clienteInicial = $clienteInicial ?: $presupuestoModel->cliente;
-                $presupuestoInicial = [
-                    'id'          => $presupuestoModel->id,
-                    'comprobante' => $presupuestoModel->comprobante,
-                    'items'       => $presupuestoModel->items->map(function ($it) {
-                        return [
-                            'id_producto'          => $it->id_producto,
-                            'codigo_producto'      => $it->codigo_producto,
-                            'codigo_barra'         => $it->producto?->codigo_barra ?? $it->codigo_producto,
-                            'descripcion'          => $it->descripcion,
-                            'cantidad'             => (float) $it->cantidad,
-                            'precio_unitario'      => (float) $it->precio_unitario,
-                            'descuento_porcentaje' => (float) ($it->descuento_porcentaje ?? 0),
-                            'subtotal'             => (float) $it->subtotal,
-                        ];
-                    })->values()->all(),
-                ];
+                $resumenPresup = $presupuestoModel->resumenFacturacionPresupuesto();
+                $selInput = $request->input('sel', []);
+                $haySeleccion = is_array($selInput) && count($selInput) > 0;
+                $tieneDescGeneral = ((float) $presupuestoModel->descuento > 0 && (float) $presupuestoModel->subtotal > 0);
+                $pctDescGeneral = (float) ($resumenPresup['porcentaje_descuento_general'] ?? 0);
+
+                // Stock vigente en la sucursal activa para los productos del presupuesto
+                $prodIdsPresup = $presupuestoModel->items->pluck('id_producto')->filter()->unique()->values()->all();
+                $stocksSucursal = !empty($prodIdsPresup)
+                    ? ProductoStock::where('sucursal_id', $sucursalId)
+                        ->whereIn('producto_id', $prodIdsPresup)
+                        ->pluck('stock', 'producto_id')
+                        ->all()
+                    : [];
+
+                $itemsCargados = [];
+                foreach ($presupuestoModel->items as $it) {
+                    $yaFact = (float) ($resumenPresup['cant_facturada_por_item'][$it->id] ?? 0.0);
+                    $cantPendiente = max(0.0, round((float) $it->cantidad - $yaFact, 2));
+                    if ($cantPendiente <= 0.001) {
+                        continue;
+                    }
+
+                    if ($haySeleccion) {
+                        if (!array_key_exists((string) $it->id, $selInput) && !array_key_exists((int) $it->id, $selInput)) {
+                            continue;
+                        }
+                        $cantPedida = round((float) ($selInput[$it->id] ?? $selInput[(string) $it->id] ?? 0), 2);
+                        if ($cantPedida <= 0) {
+                            continue;
+                        }
+                        $cantACargar = min($cantPendiente, $cantPedida);
+                    } else {
+                        $cantACargar = $cantPendiente;
+                    }
+
+                    $precioNetoPresup = $presupuestoModel->precioNetoPresupuestadoItem($it);
+                    if ($tieneDescGeneral) {
+                        // Consolidar el precio unitario neto presupuestado (incluye desc. individual + desc. general proporcional)
+                        // para que tanto en facturación parcial como completa el precio por unidad sea exacto e inalterable.
+                        $precioUnitCargar = $precioNetoPresup;
+                        $descPorcCargar = 0.0;
+                    } else {
+                        // Sin descuento general: mantener precio unitario y % descuento individual del presupuesto exactos.
+                        $precioUnitCargar = (float) $it->precio_unitario;
+                        $descPorcCargar = (float) ($it->descuento_porcentaje ?? 0);
+                    }
+
+                    $stockActual = $it->id_producto ? (float) ($stocksSucursal[$it->id_producto] ?? 0) : 0.0;
+                    $controlaStock = (bool) ($it->producto?->controla_stock ?? false);
+                    $precioCatalogoActual = $it->producto ? (float) $it->producto->precio_venta : (float) $it->precio_unitario;
+
+                    $itemsCargados[] = [
+                        'id_presupuesto_item'      => $it->id,
+                        'id_producto'              => $it->id_producto,
+                        'codigo'                   => $it->codigo_producto ?? $it->producto?->codigo,
+                        'codigo_producto'          => $it->codigo_producto,
+                        'codigo_barra'             => $it->producto?->codigo_barra ?? $it->codigo_producto,
+                        'descripcion'              => $it->descripcion,
+                        'cantidad'                 => $cantACargar,
+                        'cantidad_max_presupuesto' => $cantPendiente,
+                        'precio_unitario'          => $precioUnitCargar,
+                        'descuento_porcentaje'     => $descPorcCargar,
+                        'precio_presupuesto_neto'  => $precioNetoPresup,
+                        'precio_lista_presupuesto' => (float) $it->precio_unitario,
+                        'desc_item_presupuesto'    => (float) ($it->descuento_porcentaje ?? 0),
+                        'precio_catalogo_actual'   => $precioCatalogoActual,
+                        'controla_stock'           => $controlaStock,
+                        'stock'                    => $stockActual,
+                        'desde_presupuesto'        => true,
+                        'subtotal'                 => round($cantACargar * $precioNetoPresup, 2),
+                    ];
+                }
+
+                if (!empty($itemsCargados)) {
+                    $presupuestoInicial = [
+                        'id'                           => $presupuestoModel->id,
+                        'comprobante'                  => $presupuestoModel->comprobante,
+                        'fecha'                        => $presupuestoModel->fecha ? $presupuestoModel->fecha->format('d/m/Y H:i') : '',
+                        'total_original'               => (float) $presupuestoModel->total,
+                        'descuento_general'            => (float) $presupuestoModel->descuento,
+                        'porcentaje_descuento_general' => $pctDescGeneral,
+                        'tiene_descuento_general'      => $tieneDescGeneral,
+                        'es_parcial'                   => $haySeleccion,
+                        'items'                        => $itemsCargados,
+                    ];
+                }
             }
         }
 
@@ -665,6 +738,7 @@ class VentaController extends Controller
                 'cuotas'                  => 'nullable|integer|min:1|max:12',
                 'autorizado_vendedor'     => 'nullable|boolean',
                 'observaciones'           => 'nullable|string|max:1000',
+                'id_presupuesto_origen'   => 'nullable|integer|exists:ventas,id',
                 'items'                   => 'required|array|min:1',
                 'items.*.descripcion'          => 'required|string|max:255',
                 'items.*.cantidad'             => 'required|numeric|min:0.01',
@@ -672,6 +746,7 @@ class VentaController extends Controller
                 'items.*.descuento_porcentaje' => 'nullable|numeric|min:0|max:100',
                 'items.*.id_producto'          => 'nullable|exists:productos,id',
                 'items.*.codigo_producto'      => 'nullable|string|max:50',
+                'items.*.id_presupuesto_item'  => 'nullable|integer',
                 'hasar_ticket_numero'          => 'nullable|integer',
                 'hasar_pv_numero'              => 'nullable|integer',
             ]);
@@ -691,27 +766,33 @@ class VentaController extends Controller
         $sucursal = Sucursal::findOrFail($sucursalId);
         $user = auth()->user();
 
-        // Verificación estricta de Apertura y Control de Caja
-        $cajaActiva = CajaSesion::activaParaSucursal($sucursalId);
-        if (!$cajaActiva) {
-            $msg = 'No hay una caja abierta para esta sucursal. Debe realizar la Apertura de Caja antes de emitir la primera factura.';
-            if ($request->wantsJson()) {
-                return response()->json(['error' => $msg, 'requiere_apertura' => true], 422);
-            }
-            return back()->with('error', $msg);
-        }
+        $tipoCbtePrev = strtoupper((string) ($validated['tipo_comprobante'] ?? 'FACTURA_B'));
+        $esPresupuestoPrev = ($tipoCbtePrev === 'PRESUPUESTO');
+        $esNotaCreditoPrev = in_array($tipoCbtePrev, ['NOTA_CREDITO', 'NOTA_CREDITO_B', 'NOTA_CREDITO_A', 'NOTA_CREDITO_C'], true);
 
-        if (!$cajaActiva->esDeHoy()) {
-            $fechaAperturaStr = $cajaActiva->fecha_apertura->format('d/m/Y');
-            $msg = "La caja abierta pertenece a una jornada anterior ({$fechaAperturaStr}). Debe realizar el Cierre Z de la jornada previa e ingresar el dinero antes de continuar facturando.";
-            if ($request->wantsJson()) {
-                return response()->json([
-                    'error' => $msg,
-                    'requiere_cierre_anterior' => true,
-                    'caja_anterior_id' => $cajaActiva->id
-                ], 422);
+        // Verificación estricta de Apertura y Control de Caja (los Presupuestos no mueven caja y pueden emitirse siempre)
+        $cajaActiva = CajaSesion::activaParaSucursal($sucursalId);
+        if (!$esPresupuestoPrev) {
+            if (!$cajaActiva) {
+                $msg = 'No hay una caja abierta para esta sucursal. Debe realizar la Apertura de Caja antes de emitir la primera factura.';
+                if ($request->wantsJson()) {
+                    return response()->json(['error' => $msg, 'requiere_apertura' => true], 422);
+                }
+                return back()->with('error', $msg);
             }
-            return back()->with('error', $msg);
+
+            if (!$cajaActiva->esDeHoy()) {
+                $fechaAperturaStr = $cajaActiva->fecha_apertura->format('d/m/Y');
+                $msg = "La caja abierta pertenece a una jornada anterior ({$fechaAperturaStr}). Debe realizar el Cierre Z de la jornada previa e ingresar el dinero antes de continuar facturando.";
+                if ($request->wantsJson()) {
+                    return response()->json([
+                        'error' => $msg,
+                        'requiere_cierre_anterior' => true,
+                        'caja_anterior_id' => $cajaActiva->id
+                    ], 422);
+                }
+                return back()->with('error', $msg);
+            }
         }
 
         // Cálculo de subtotal a partir de los renglones (neto de descuentos por ítem / promos)
@@ -764,7 +845,13 @@ class VentaController extends Controller
 
         $numeroCuponFinal = !empty($cuponesArray) ? implode(', ', array_unique($cuponesArray)) : null;
 
-        if (count($pagosLista) > 1) {
+        if ($esPresupuestoPrev) {
+            $medioPago = 'presupuesto';
+            $idMedioPago = null;
+            $medioPagoModel = null;
+            $esCreditoPersonal = false;
+            $pagosLista = [];
+        } elseif (count($pagosLista) > 1) {
             $medioPago = 'multipago';
             $idMedioPago = null;
             $medioPagoModel = null;
@@ -796,10 +883,6 @@ class VentaController extends Controller
         $recargoFinanciacion = 0;
         $cuotasNum = 1;
         $valorCuotaRef = $subtotal;
-
-        $tipoCbtePrev = strtoupper((string) ($validated['tipo_comprobante'] ?? 'FACTURA_B'));
-        $esPresupuestoPrev = ($tipoCbtePrev === 'PRESUPUESTO');
-        $esNotaCreditoPrev = in_array($tipoCbtePrev, ['NOTA_CREDITO', 'NOTA_CREDITO_B', 'NOTA_CREDITO_A', 'NOTA_CREDITO_C'], true);
 
         // Detectar uso de Saldo a Favor y Cuenta Corriente en la lista de pagos
         $montoSaldoAFavor = round(collect($pagosLista)->sum(function ($p) {
@@ -1185,7 +1268,7 @@ class VentaController extends Controller
                     'tipo_emision'        => $tipoEmision,
                     'id_usuario'          => $user?->id ?? 1,
                     'id_cliente'          => $cliente?->id,
-                    'id_caja_sesion'      => $cajaActiva->id,
+                    'id_caja_sesion'      => $cajaActiva?->id,
                     'cliente_nombre'      => $clienteNombre,
                     'cliente_documento'   => $clienteDoc,
                     'punto_venta'         => $pvNumero,
@@ -1352,6 +1435,67 @@ class VentaController extends Controller
                     $venta->update([
                         'tipo_emision' => null,
                     ]);
+                }
+
+                // 6. Trazabilidad de Presupuesto de Origen (facturación parcial o completa manteniendo precios)
+                $idPresupuestoOrigen = !empty($validated['id_presupuesto_origen']) ? (int) $validated['id_presupuesto_origen'] : null;
+                if ($idPresupuestoOrigen && !$esPresupuesto && !$esNotaCredito) {
+                    $presupuestoOrigen = Venta::with('items')->lockForUpdate()->find($idPresupuestoOrigen);
+                    if ($presupuestoOrigen && $presupuestoOrigen->isPresupuesto()) {
+                        $itemsFacturadosPresup = [];
+                        foreach ($validated['items'] as $itemData) {
+                            $pItemId = !empty($itemData['id_presupuesto_item']) ? (int) $itemData['id_presupuesto_item'] : null;
+                            if (!$pItemId && !empty($itemData['id_producto'])) {
+                                $matchIt = $presupuestoOrigen->items->firstWhere('id_producto', (int) $itemData['id_producto']);
+                                $pItemId = $matchIt?->id;
+                            }
+                            if (!$pItemId) {
+                                continue;
+                            }
+                            $cFact = (float) $itemData['cantidad'];
+                            $uFact = (float) $itemData['precio_unitario'];
+                            $dPorc = max(0, min(100, (float) ($itemData['descuento_porcentaje'] ?? 0)));
+                            $sFact = max(0, round(($cFact * $uFact) - round($cFact * $uFact * ($dPorc / 100), 2), 2));
+                            $itemsFacturadosPresup[] = [
+                                'presupuesto_item_id' => $pItemId,
+                                'id_producto'         => $itemData['id_producto'] ?? null,
+                                'descripcion'         => $itemData['descripcion'],
+                                'cantidad'            => $cFact,
+                                'precio_unitario'     => $uFact,
+                                'subtotal'            => $sFact,
+                            ];
+                        }
+
+                        // Guardar referencia en el Presupuesto
+                        $dfPresup = $presupuestoOrigen->datos_fiscales ?? [];
+                        if (!isset($dfPresup['facturas_presupuesto']) || !is_array($dfPresup['facturas_presupuesto'])) {
+                            $dfPresup['facturas_presupuesto'] = [];
+                        }
+                        $dfPresup['facturas_presupuesto'][] = [
+                            'venta_id'    => $venta->id,
+                            'comprobante' => $venta->comprobante,
+                            'tipo'        => $venta->tipo_comprobante,
+                            'cae'         => $venta->cae,
+                            'fecha'       => now()->format('d/m/Y H:i'),
+                            'total'       => (float) $venta->total,
+                            'anulada'     => false,
+                            'items'       => $itemsFacturadosPresup,
+                        ];
+                        $presupuestoOrigen->update(['datos_fiscales' => $dfPresup]);
+
+                        // Guardar referencia inversa en la Factura emitida
+                        $dfVenta = $venta->datos_fiscales ?? [];
+                        $dfVenta['presupuesto_origen'] = [
+                            'id'          => $presupuestoOrigen->id,
+                            'comprobante' => $presupuestoOrigen->comprobante,
+                            'fecha'       => $presupuestoOrigen->fecha ? $presupuestoOrigen->fecha->format('d/m/Y H:i') : null,
+                        ];
+                        $obsNueva = trim(($venta->observaciones ? $venta->observaciones . ' | ' : '') . "Presupuesto origen: {$presupuestoOrigen->comprobante}");
+                        $venta->update([
+                            'datos_fiscales' => $dfVenta,
+                            'observaciones'  => $obsNueva,
+                        ]);
+                    }
                 }
 
                 return $venta;
@@ -2243,6 +2387,23 @@ class VentaController extends Controller
                 'estado'        => 'anulada',
                 'observaciones' => trim(($venta->observaciones ? $venta->observaciones . " | " : "") . "ANULADA: " . $request->motivo . $mensajeFiscal . $mensajeSaldoFavor),
             ]);
+
+            // 5. Si esta factura provino de un Presupuesto, liberar las cantidades facturadas en el presupuesto origen
+            $idPresupOrig = $venta->datos_fiscales['presupuesto_origen']['id'] ?? null;
+            if ($idPresupOrig) {
+                $presupOrig = Venta::lockForUpdate()->find((int) $idPresupOrig);
+                if ($presupOrig && !empty($presupOrig->datos_fiscales['facturas_presupuesto'])) {
+                    $dfP = $presupOrig->datos_fiscales;
+                    foreach ($dfP['facturas_presupuesto'] as &$fp) {
+                        if ((int) ($fp['venta_id'] ?? 0) === (int) $venta->id) {
+                            $fp['anulada'] = true;
+                            $fp['fecha_anulacion'] = now()->format('d/m/Y H:i');
+                        }
+                    }
+                    unset($fp);
+                    $presupOrig->update(['datos_fiscales' => $dfP]);
+                }
+            }
         });
 
         return back()->with('success', "Venta #{$venta->comprobante} anulada correctamente.");
@@ -2569,13 +2730,6 @@ class VentaController extends Controller
     public function cambioDirecto(Request $request)
     {
         $input = $request->all();
-        if (isset($input['cliente_documento']) && $input['cliente_documento'] !== null) {
-            $docNorm = trim((string) $input['cliente_documento']);
-            $input['cliente_documento'] = $docNorm === '' ? null : $docNorm;
-        }
-        if (isset($input['cliente_nombre']) && $input['cliente_nombre'] !== null) {
-            $input['cliente_nombre'] = trim((string) $input['cliente_nombre']);
-        }
         foreach (['items_devuelve', 'items_lleva'] as $kList) {
             if (isset($input[$kList]) && is_array($input[$kList])) {
                 foreach ($input[$kList] as &$row) {
@@ -2603,7 +2757,6 @@ class VentaController extends Controller
                 'cuotas'                            => 'nullable|integer|min:1|max:12',
                 'numero_cupon'                      => 'nullable|string|max:100',
                 'autorizado_vendedor'               => 'nullable|boolean',
-                'reajustar_stock_faltante'          => 'nullable|boolean',
                 'destino_favor'                     => 'nullable|in:saldo_a_favor,cuenta_corriente,efectivo,sin_movimiento',
                 'observaciones'                     => 'nullable|string|max:500',
                 'items_devuelve'                    => 'required|array|min:1',
@@ -2618,7 +2771,6 @@ class VentaController extends Controller
                 'items_lleva.*.descripcion'         => 'required|string|max:255',
                 'items_lleva.*.cantidad'            => 'required|numeric|min:0.01',
                 'items_lleva.*.precio_unitario'     => 'required|numeric|min:0',
-                'items_lleva.*.reajustar_recuento'  => 'nullable|boolean',
             ], [
                 'items_devuelve.required' => 'Debe cargar al menos un artículo que el cliente devuelve.',
                 'items_devuelve.min'      => 'Debe cargar al menos un artículo que el cliente devuelve.',
@@ -2633,10 +2785,7 @@ class VentaController extends Controller
 
         $cajaActiva = CajaSesion::activaParaSucursal($sucursal->id);
         if (!$cajaActiva) {
-            return response()->json([
-                'error'             => "Debe abrir la caja diaria de {$sucursal->nombre} antes de operar.",
-                'requiere_apertura' => true,
-            ], 422);
+            return response()->json(['error' => "Debe abrir la caja diaria de {$sucursal->nombre} antes de operar."], 422);
         }
 
         $itemsDevuelve = $validated['items_devuelve'];
@@ -2662,7 +2811,7 @@ class VentaController extends Controller
 
         $diferencia = round($totalLleva - $totalDevuelve, 2);
         $cliente = !empty($validated['id_cliente']) ? Cliente::find($validated['id_cliente']) : null;
-        $clienteNombre = $cliente?->nombre ?? (trim((string) ($validated['cliente_nombre'] ?? '')) ?: 'CONSUMIDOR FINAL');
+        $clienteNombre = $cliente?->nombre ?? ($validated['cliente_nombre'] ?: 'CONSUMIDOR FINAL');
         $clienteDoc = $cliente?->dni ?? ($validated['cliente_documento'] ?? null);
 
         $tipoFacturaBase = $validated['tipo_factura'] ?? 'FACTURA_B';
@@ -2679,8 +2828,7 @@ class VentaController extends Controller
         $esCtaCte = ($diferencia > 0 && ($medioPago === 'cuenta_corriente' || $medioPagoModel?->tipo_base === 'ctacte'));
         $esSaldoFavor = ($diferencia > 0 && ($medioPago === 'saldo_a_favor' || $medioPagoModel?->tipo_base === 'saldo_favor'));
         $autorizadoVendedor = $request->boolean('autorizado_vendedor');
-        $reajustarStockFaltante = $request->boolean('reajustar_stock_faltante');
-        $destinoFavor = $validated['destino_favor'] ?? ($cliente ? ($cliente->deuda_cuenta_corriente > 0 ? 'cuenta_corriente' : 'saldo_a_favor') : 'efectivo');
+        $destinoFavor = $validated['destino_favor'] ?? ($cliente && $cliente->deuda_cuenta_corriente > 0 ? 'cuenta_corriente' : 'saldo_a_favor');
 
         // Validaciones previas según el caso de diferencia
         $presentacion = null;
@@ -2734,10 +2882,8 @@ class VentaController extends Controller
             ? PuntoVenta::where('id_sucursal', $sucursal->id)->find($idPuntoVenta)
             : PuntoVenta::where('id_sucursal', $sucursal->id)->where('activo', true)->first();
 
-        $productoSinStockError = null;
-
         try {
-            $resultado = DB::transaction(function () use (
+            $venta = DB::transaction(function () use (
                 $sucursal,
                 $user,
                 $cajaActiva,
@@ -2761,11 +2907,10 @@ class VentaController extends Controller
                 $valorCuotaRef,
                 $recargoFinanciacion,
                 $destinoFavor,
-                $reajustarStockFaltante,
-                $validated,
-                &$productoSinStockError
+                $validated
             ) {
                 $pvNumero = $puntoVenta ? $puntoVenta->numero : $sucursal->id;
+                $numInterno = $sucursal->siguienteNumeroComprobante();
                 $obsUsuario = trim((string) ($validated['observaciones'] ?? ''));
 
                 $resumenDev = array_map(fn($d) => "{$d['cantidad']}x {$d['descripcion']} ($" . number_format($d['subtotal'], 2, ',', '.') . ")", $itemsDevuelve);
@@ -2774,82 +2919,207 @@ class VentaController extends Controller
                     . (!empty($resumenLleva) ? ' | Lleva: ' . implode(', ', $resumenLleva) : ' | Sin prendas nuevas')
                     . ($obsUsuario !== '' ? " | {$obsUsuario}" : '');
 
-                $tipoNc = match ($tipoFacturaBase) {
-                    'FACTURA_A' => 'NOTA_CREDITO_A',
-                    'FACTURA_C' => 'NOTA_CREDITO_C',
-                    default     => 'NOTA_CREDITO_B',
-                };
+                $idCredito = null;
 
-                $tieneLlevados = count($itemsLleva) > 0;
-                $montoFavor = $diferencia < 0 ? round(abs($diferencia), 2) : 0.00;
-                $montoFacturar = $diferencia > 0 ? round($diferencia, 2) : 0.00;
+                if ($diferencia > 0) {
+                    // CASO A: Lleva mercadería más cara → Facturar SOLO la diferencia
+                    $tipoComprobante = $tipoFacturaBase;
+                    $comprobante = sprintf('%05d-%08d', $pvNumero, $numInterno);
+                    $tipoEmision = $puntoVenta?->tipo_emision;
+                    $montoFacturar = $diferencia;
+                    $medioFinal = $medioPago;
+                    $pagosFinal = [[
+                        'id_medio_pago' => $medioPagoModel?->id,
+                        'medio_pago'    => $medioPago,
+                        'nombre'        => $medioPagoModel?->nombre ?? ucwords(str_replace('_', ' ', $medioPago)),
+                        'monto'         => $montoFacturar,
+                        'cupon'         => $validated['numero_cupon'] ?? null,
+                        'tipo_base'     => $medioPagoModel?->tipo_base ?? 'efectivo',
+                    ]];
 
-                // -----------------------------------------------------------------
-                // A. SIEMPRE registrar lo devuelto como Nota de Crédito ($nc)
-                //    - Si diferencia < 0: emite en ARCA SOLO la diferencia ($montoFavor)
-                //    - Si diferencia >= 0: NC interna sin ARCA (cubierta/aplicada a la nueva venta, total = $0)
-                // -----------------------------------------------------------------
-                $numNc = $sucursal->siguienteNumeroComprobante();
-                $comprobanteNc = sprintf('NC-%05d-%08d', $pvNumero, $numNc);
-                $ncEsFiscal = ($diferencia < 0);
-                $ncTotal = $ncEsFiscal ? $montoFavor : 0.00;
-                $ncDescuento = $ncEsFiscal ? $totalLleva : $totalDevuelve;
-
-                $nc = Venta::create([
-                    'id_sucursal'         => $sucursal->id,
-                    'id_punto_venta'      => $puntoVenta?->id,
-                    'tipo_emision'        => $ncEsFiscal ? $puntoVenta?->tipo_emision : null,
-                    'id_usuario'          => $user?->id ?? 1,
-                    'id_cliente'          => $cliente?->id,
-                    'id_caja_sesion'      => $cajaActiva->id,
-                    'cliente_nombre'      => $clienteNombre,
-                    'cliente_documento'   => $clienteDoc,
-                    'punto_venta'         => $pvNumero,
-                    'numero_factura'      => $numNc,
-                    'comprobante'         => $comprobanteNc,
-                    'tipo_comprobante'    => $tipoNc,
-                    'fecha'               => now(),
-                    'medio_pago'          => $ncEsFiscal
-                        ? match ($destinoFavor) {
-                            'efectivo'         => 'efectivo',
-                            'cuenta_corriente' => 'cuenta_corriente',
-                            'saldo_a_favor'    => 'saldo_a_favor',
-                            default            => 'cambio',
+                    if ($esCredito && $cliente && $presentacion) {
+                        $indice = SucursalIndice::firstOrCreate(
+                            ['id_sucursal' => $sucursal->id, 'tipo_credito' => 'C'],
+                            ['ultimo_indice' => 0]
+                        );
+                        $indice->increment('ultimo_indice');
+                        $cred = Credito::create([
+                            'id_cliente'       => $cliente->id,
+                            'id_sucursal'      => $sucursal->id,
+                            'id_autorizado'    => null,
+                            'id_presentacion'  => $presentacion->id,
+                            'credito'          => (string) $indice->ultimo_indice,
+                            'tipo_credito'     => 'C',
+                            'importe_original' => $montoFacturar,
+                            'cantidad_cuotas'  => $cuotasNum,
+                            'valor_cuota_ref'  => $valorCuotaRef,
+                            'fecha_credito'    => now()->toDateString(),
+                        ]);
+                        for ($i = 1; $i <= $cuotasNum; $i++) {
+                            Cuota::create([
+                                'id_credito'   => $cred->id,
+                                'num_cuota'    => $i,
+                                'valor_base'   => $valorCuotaRef,
+                                'intereses'    => 0,
+                                'entrego'      => 0,
+                                'saldo_actual' => $valorCuotaRef,
+                            ]);
                         }
-                        : 'cambio',
-                    'pagos'               => [[
-                        'medio_pago' => $ncEsFiscal ? $destinoFavor : 'cambio',
-                        'nombre'     => $ncEsFiscal
-                            ? match ($destinoFavor) {
+                        $idCredito = $cred->id;
+                    } elseif ($esCtaCte && $cliente) {
+                        $cliLock = Cliente::lockForUpdate()->findOrFail($cliente->id);
+                        $saldoNue = round((float) ($cliLock->saldo ?? 0) - $montoFacturar, 2);
+                        $cliLock->update(['saldo' => $saldoNue]);
+                        $cliLock->novedades()->create([
+                            'user_id'        => $user?->id,
+                            'usuario_nombre' => $user?->name ?? 'Operador',
+                            'mensaje'        => "CAMBIO EN CUENTA CORRIENTE ({$comprobante}): Diferencia +$" . number_format($montoFacturar, 2, ',', '.') . " cargada a Cta. Cte.",
+                            'origen_accion'  => 'cuenta_corriente',
+                        ]);
+                    } elseif ($esSaldoFavor && $cliente) {
+                        $cliLock = Cliente::lockForUpdate()->findOrFail($cliente->id);
+                        $disp = round((float) ($cliLock->saldo_a_favor ?? 0), 2);
+                        if ($montoFacturar > ($disp + 0.01)) {
+                            throw new \Exception('Saldo a favor insuficiente.');
+                        }
+                        $cliLock->update(['saldo_a_favor' => max(0, round($disp - $montoFacturar, 2))]);
+                        $cliLock->novedades()->create([
+                            'user_id'        => $user?->id,
+                            'usuario_nombre' => $user?->name ?? 'Operador',
+                            'mensaje'        => "CAMBIO CON SALDO A FAVOR ({$comprobante}): Aplicados $" . number_format($montoFacturar, 2, ',', '.') . " de Saldo a Favor.",
+                            'origen_accion'  => 'saldo_a_favor',
+                        ]);
+                    }
+
+                    $venta = Venta::create([
+                        'id_sucursal'         => $sucursal->id,
+                        'id_punto_venta'      => $puntoVenta?->id,
+                        'tipo_emision'        => $tipoEmision,
+                        'id_usuario'          => $user?->id ?? 1,
+                        'id_cliente'          => $cliente?->id,
+                        'id_caja_sesion'      => $cajaActiva->id,
+                        'cliente_nombre'      => $clienteNombre,
+                        'cliente_documento'   => $clienteDoc,
+                        'punto_venta'         => $pvNumero,
+                        'numero_factura'      => $numInterno,
+                        'comprobante'         => $comprobante,
+                        'tipo_comprobante'    => $tipoComprobante,
+                        'fecha'               => now(),
+                        'medio_pago'          => $medioFinal,
+                        'id_medio_pago'       => $medioPagoModel?->id,
+                        'pagos'               => $pagosFinal,
+                        'numero_cupon'        => $validated['numero_cupon'] ?? null,
+                        'subtotal'            => $totalLleva,
+                        'recargo'             => $recargoFinanciacion,
+                        'descuento'           => $totalDevuelve,
+                        'total'               => $montoFacturar,
+                        'id_credito'          => $idCredito,
+                        'cuotas_credito'      => $esCredito ? $cuotasNum : null,
+                        'valor_cuota_credito' => $esCredito ? $valorCuotaRef : null,
+                        'estado'              => 'completada',
+                        'observaciones'       => $notaCambio,
+                        'datos_fiscales'      => [
+                            'es_cambio_directo' => true,
+                            'total_devuelve'    => $totalDevuelve,
+                            'total_lleva'       => $totalLleva,
+                            'diferencia'        => $diferencia,
+                            'items_devuelve'    => $itemsDevuelve,
+                            'items_lleva'       => $itemsLleva,
+                        ],
+                    ]);
+                } elseif (abs($diferencia) < 0.01) {
+                    // CASO B: Cambio pelo a pelo ($0 diferencia) → Comprobante interno sin factura ARCA
+                    $comprobante = sprintf('CAM-%05d-%08d', $pvNumero, $numInterno);
+                    $venta = Venta::create([
+                        'id_sucursal'         => $sucursal->id,
+                        'id_punto_venta'      => $puntoVenta?->id,
+                        'tipo_emision'        => null,
+                        'id_usuario'          => $user?->id ?? 1,
+                        'id_cliente'          => $cliente?->id,
+                        'id_caja_sesion'      => $cajaActiva->id,
+                        'cliente_nombre'      => $clienteNombre,
+                        'cliente_documento'   => $clienteDoc,
+                        'punto_venta'         => $pvNumero,
+                        'numero_factura'      => $numInterno,
+                        'comprobante'         => $comprobante,
+                        'tipo_comprobante'    => 'REMITO',
+                        'fecha'               => now(),
+                        'medio_pago'          => 'cambio',
+                        'pagos'               => [[
+                            'medio_pago' => 'cambio',
+                            'nombre'     => 'Cambio de Mercadería ($0)',
+                            'monto'      => 0,
+                            'tipo_base'  => 'otro',
+                        ]],
+                        'subtotal'            => $totalLleva,
+                        'recargo'             => 0,
+                        'descuento'           => $totalDevuelve,
+                        'total'               => 0.00,
+                        'estado'              => 'completada',
+                        'observaciones'       => $notaCambio,
+                        'datos_fiscales'      => [
+                            'es_cambio_directo' => true,
+                            'total_devuelve'    => $totalDevuelve,
+                            'total_lleva'       => $totalLleva,
+                            'diferencia'        => 0.00,
+                            'items_devuelve'    => $itemsDevuelve,
+                            'items_lleva'       => $itemsLleva,
+                        ],
+                    ]);
+                } else {
+                    // CASO C: Sobra a favor del cliente (totalDevuelve > totalLleva) → Nota de Crédito por la diferencia
+                    $montoFavor = round(abs($diferencia), 2);
+                    $tipoNc = match ($tipoFacturaBase) {
+                        'FACTURA_A' => 'NOTA_CREDITO_A',
+                        'FACTURA_C' => 'NOTA_CREDITO_C',
+                        default     => 'NOTA_CREDITO_B',
+                    };
+                    $comprobante = sprintf('NC-%05d-%08d', $pvNumero, $numInterno);
+                    $tipoEmision = $puntoVenta?->tipo_emision;
+
+                    $venta = Venta::create([
+                        'id_sucursal'         => $sucursal->id,
+                        'id_punto_venta'      => $puntoVenta?->id,
+                        'tipo_emision'        => $tipoEmision,
+                        'id_usuario'          => $user?->id ?? 1,
+                        'id_cliente'          => $cliente?->id,
+                        'id_caja_sesion'      => $cajaActiva->id,
+                        'cliente_nombre'      => $clienteNombre,
+                        'cliente_documento'   => $clienteDoc,
+                        'punto_venta'         => $pvNumero,
+                        'numero_factura'      => $numInterno,
+                        'comprobante'         => $comprobante,
+                        'tipo_comprobante'    => $tipoNc,
+                        'fecha'               => now(),
+                        'medio_pago'          => $destinoFavor === 'efectivo' ? 'efectivo' : ($destinoFavor === 'cuenta_corriente' ? 'cuenta_corriente' : 'saldo_a_favor'),
+                        'pagos'               => [[
+                            'medio_pago' => $destinoFavor,
+                            'nombre'     => match ($destinoFavor) {
                                 'cuenta_corriente' => 'Descontado de Cuenta Corriente',
                                 'saldo_a_favor'    => 'Acreditado en Saldo a Favor',
                                 'efectivo'         => 'Devuelto en Efectivo',
                                 default            => 'Nota de Crédito',
-                            }
-                            : 'Aplicado a Venta por Cambio',
-                        'monto'      => $ncTotal,
-                        'tipo_base'  => ($ncEsFiscal && $destinoFavor === 'efectivo') ? 'efectivo' : 'otro',
-                    ]],
-                    'subtotal'            => $totalDevuelve,
-                    'recargo'             => 0,
-                    'descuento'           => $ncDescuento,
-                    'total'               => $ncTotal,
-                    'estado'              => 'completada',
-                    'observaciones'       => $notaCambio,
-                    'datos_fiscales'      => [
-                        'es_cambio_directo' => true,
-                        'rol_cambio'        => 'nota_credito_devolucion',
-                        'destino_favor'     => $ncEsFiscal ? $destinoFavor : null,
-                        'total_devuelve'    => $totalDevuelve,
-                        'total_lleva'       => $totalLleva,
-                        'diferencia'        => $diferencia,
-                        'items_devuelve'    => $itemsDevuelve,
-                        'items_lleva'       => $itemsLleva,
-                    ],
-                ]);
+                            },
+                            'monto'      => $montoFavor,
+                            'tipo_base'  => $destinoFavor === 'efectivo' ? 'efectivo' : 'otro',
+                        ]],
+                        'subtotal'            => $totalDevuelve,
+                        'recargo'             => 0,
+                        'descuento'           => $totalLleva,
+                        'total'               => $montoFavor,
+                        'estado'              => 'completada',
+                        'observaciones'       => $notaCambio,
+                        'datos_fiscales'      => [
+                            'es_cambio_directo' => true,
+                            'destino_favor'     => $destinoFavor,
+                            'total_devuelve'    => $totalDevuelve,
+                            'total_lleva'       => $totalLleva,
+                            'diferencia'        => $diferencia,
+                            'items_devuelve'    => $itemsDevuelve,
+                            'items_lleva'       => $itemsLleva,
+                        ],
+                    ]);
 
-                // Si sobra a favor del cliente (diferencia < 0), aplicar el saldo/egreso
-                if ($ncEsFiscal && $montoFavor > 0) {
                     if ($destinoFavor === 'cuenta_corriente' && $cliente) {
                         $cliLock = Cliente::lockForUpdate()->findOrFail($cliente->id);
                         $saldoAnt = round((float) ($cliLock->saldo ?? 0), 2);
@@ -2867,7 +3137,7 @@ class VentaController extends Controller
                         $cliLock->novedades()->create([
                             'user_id'        => $user?->id,
                             'usuario_nombre' => $user?->name ?? 'Operador',
-                            'mensaje'        => "CAMBIO / DEVOLUCIÓN ({$comprobanteNc}): Descontados $" . number_format($descCta, 2, ',', '.') . " de Cta. Cte." . ($excedente > 0 ? " + $" . number_format($excedente, 2, ',', '.') . " a Saldo a Favor." : '.'),
+                            'mensaje'        => "CAMBIO / DEVOLUCIÓN ({$comprobante}): Descontados $" . number_format($descCta, 2, ',', '.') . " de Cta. Cte." . ($excedente > 0 ? " + $" . number_format($excedente, 2, ',', '.') . " a Saldo a Favor." : '.'),
                             'origen_accion'  => 'cuenta_corriente',
                         ]);
                     } elseif ($destinoFavor === 'saldo_a_favor' && $cliente) {
@@ -2877,7 +3147,7 @@ class VentaController extends Controller
                         $cliLock->novedades()->create([
                             'user_id'        => $user?->id,
                             'usuario_nombre' => $user?->name ?? 'Operador',
-                            'mensaje'        => "CAMBIO / DEVOLUCIÓN ({$comprobanteNc}): +$" . number_format($montoFavor, 2, ',', '.') . " acreditados en Saldo a Favor. Nuevo saldo: $" . number_format($saldoFavNue, 2, ',', '.') . ".",
+                            'mensaje'        => "CAMBIO / DEVOLUCIÓN ({$comprobante}): +$" . number_format($montoFavor, 2, ',', '.') . " acreditados en Saldo a Favor. Nuevo saldo: $" . number_format($saldoFavNue, 2, ',', '.') . ".",
                             'origen_accion'  => 'saldo_a_favor',
                         ]);
                     } elseif ($destinoFavor === 'efectivo') {
@@ -2886,13 +3156,13 @@ class VentaController extends Controller
                             'id_usuario'     => $user?->id ?? 1,
                             'tipo'           => 'retiro',
                             'monto'          => $montoFavor,
-                            'motivo'         => "Devolución efectivo en Cambio Directo ({$comprobanteNc})",
-                            'comprobante'    => $comprobanteNc,
+                            'motivo'         => "Devolución efectivo en Cambio Directo ({$comprobante})",
+                            'comprobante'    => $comprobante,
                         ]);
                     }
                 }
 
-                // 1. Reingresar stock de artículos devueltos y registrarlos SIEMPRE en venta_items de la NC
+                // 1. Reingresar stock de artículos devueltos (siempre suma stock)
                 foreach ($itemsDevuelve as $itD) {
                     $cant = (float) $itD['cantidad'];
                     if (!empty($itD['id_producto'])) {
@@ -2915,248 +3185,70 @@ class VentaController extends Controller
                                 'precio_costo'    => $prod->precio_costo ?? 0,
                                 'precio_venta'    => (float) $itD['precio_unitario'],
                                 'usuario_id'      => $user?->id,
-                                'comprobante'     => $nc->comprobante,
-                                'motivo'          => "Reingreso por Cambio Directo ({$nc->comprobante})",
+                                'comprobante'     => $venta->comprobante,
+                                'motivo'          => "Reingreso por Cambio Directo ({$venta->comprobante})",
                                 'referencia_type' => Venta::class,
-                                'referencia_id'   => $nc->id,
+                                'referencia_id'   => $venta->id,
                             ]);
                         }
                     }
 
-                    VentaItem::create([
-                        'id_venta'             => $nc->id,
-                        'id_producto'          => $itD['id_producto'] ?? null,
-                        'codigo_producto'      => $itD['codigo_producto'] ?? null,
-                        'descripcion'          => $itD['descripcion'],
-                        'cantidad'             => $cant,
-                        'precio_unitario'      => (float) $itD['precio_unitario'],
-                        'descuento_porcentaje' => 0,
-                        'descuento'            => 0,
-                        'subtotal'             => (float) $itD['subtotal'],
-                        'descuenta_stock'      => false,
-                    ]);
+                    // Si no lleva nada (o diferencia < 0), guardar los ítems devueltos en venta_items de la NC
+                    if ($diferencia < 0) {
+                        VentaItem::create([
+                            'id_venta'             => $venta->id,
+                            'id_producto'          => $itD['id_producto'] ?? null,
+                            'codigo_producto'      => $itD['codigo_producto'] ?? null,
+                            'descripcion'          => '[DEVUELVE] ' . $itD['descripcion'],
+                            'cantidad'             => $cant,
+                            'precio_unitario'      => (float) $itD['precio_unitario'],
+                            'descuento_porcentaje' => 0,
+                            'descuento'            => 0,
+                            'subtotal'             => (float) $itD['subtotal'],
+                            'descuenta_stock'      => false,
+                        ]);
+                    }
                 }
 
-                // -----------------------------------------------------------------
-                // B. SIEMPRE que lleve productos, registrar lo vendido como Nueva Venta ($ventaNueva)
-                //    - Si diferencia > 0: Factura fiscal (ARCA/Hasar) SOLO por la diferencia ($montoFacturar)
-                //    - Si diferencia <= 0: Comprobante de venta por cambio sin facturar en ARCA (total = $0, cubierto por NC)
-                // -----------------------------------------------------------------
-                $ventaNueva = null;
-                if ($tieneLlevados) {
-                    $numVenta = $sucursal->siguienteNumeroComprobante();
-                    $idCredito = null;
-
-                    if ($diferencia > 0) {
-                        $tipoComprobanteVenta = $tipoFacturaBase;
-                        $comprobanteVenta = sprintf('%05d-%08d', $pvNumero, $numVenta);
-                        $tipoEmisionVenta = $puntoVenta?->tipo_emision;
-                        $medioFinal = $medioPago;
-                        $idMedioPagoFinal = $medioPagoModel?->id;
-                        $pagosFinal = [[
-                            'id_medio_pago' => $medioPagoModel?->id,
-                            'medio_pago'    => $medioPago,
-                            'nombre'        => $medioPagoModel?->nombre ?? ucwords(str_replace('_', ' ', $medioPago)),
-                            'monto'         => $montoFacturar,
-                            'cupon'         => $validated['numero_cupon'] ?? null,
-                            'tipo_base'     => $medioPagoModel?->tipo_base ?? 'efectivo',
-                        ]];
-                        $descuentoVenta = $totalDevuelve;
-                        $totalVenta = $montoFacturar;
-
-                        if ($esCredito && $cliente && $presentacion) {
-                            $indice = SucursalIndice::firstOrCreate(
-                                ['id_sucursal' => $sucursal->id, 'tipo_credito' => 'C'],
-                                ['ultimo_indice' => 0]
+                // 2. Descontar stock de artículos nuevos que lleva
+                foreach ($itemsLleva as $itL) {
+                    $cant = (float) $itL['cantidad'];
+                    $descStock = false;
+                    if (!empty($itL['id_producto'])) {
+                        $prod = Producto::find($itL['id_producto']);
+                        if ($prod && $prod->controla_stock) {
+                            $stockRow = ProductoStock::firstOrCreate(
+                                ['producto_id' => $prod->id, 'sucursal_id' => $sucursal->id],
+                                ['stock' => 0, 'precio_venta' => $prod->precio_venta]
                             );
-                            $indice->increment('ultimo_indice');
-                            $cred = Credito::create([
-                                'id_cliente'       => $cliente->id,
-                                'id_sucursal'      => $sucursal->id,
-                                'id_autorizado'    => null,
-                                'id_presentacion'  => $presentacion->id,
-                                'credito'          => (string) $indice->ultimo_indice,
-                                'tipo_credito'     => 'C',
-                                'importe_original' => $montoFacturar,
-                                'cantidad_cuotas'  => $cuotasNum,
-                                'valor_cuota_ref'  => $valorCuotaRef,
-                                'fecha_credito'    => now()->toDateString(),
-                            ]);
-                            for ($i = 1; $i <= $cuotasNum; $i++) {
-                                Cuota::create([
-                                    'id_credito'   => $cred->id,
-                                    'num_cuota'    => $i,
-                                    'valor_base'   => $valorCuotaRef,
-                                    'intereses'    => 0,
-                                    'entrego'      => 0,
-                                    'saldo_actual' => $valorCuotaRef,
-                                ]);
+                            $ant = (float) $stockRow->stock;
+                            if ($ant < $cant) {
+                                throw new \Exception("Stock insuficiente para '{$prod->descripcion}' en {$sucursal->nombre}. Disponible: {$ant}, solicitado: {$cant}.");
                             }
-                            $idCredito = $cred->id;
-                        } elseif ($esCtaCte && $cliente) {
-                            $cliLock = Cliente::lockForUpdate()->findOrFail($cliente->id);
-                            $saldoNue = round((float) ($cliLock->saldo ?? 0) - $montoFacturar, 2);
-                            $cliLock->update(['saldo' => $saldoNue]);
-                            $cliLock->novedades()->create([
-                                'user_id'        => $user?->id,
-                                'usuario_nombre' => $user?->name ?? 'Operador',
-                                'mensaje'        => "CAMBIO EN CUENTA CORRIENTE ({$comprobanteVenta}): Diferencia +$" . number_format($montoFacturar, 2, ',', '.') . " cargada a Cta. Cte.",
-                                'origen_accion'  => 'cuenta_corriente',
-                            ]);
-                        } elseif ($esSaldoFavor && $cliente) {
-                            $cliLock = Cliente::lockForUpdate()->findOrFail($cliente->id);
-                            $disp = round((float) ($cliLock->saldo_a_favor ?? 0), 2);
-                            if ($montoFacturar > ($disp + 0.01)) {
-                                throw new \Exception('Saldo a favor insuficiente.');
-                            }
-                            $cliLock->update(['saldo_a_favor' => max(0, round($disp - $montoFacturar, 2))]);
-                            $cliLock->novedades()->create([
-                                'user_id'        => $user?->id,
-                                'usuario_nombre' => $user?->name ?? 'Operador',
-                                'mensaje'        => "CAMBIO CON SALDO A FAVOR ({$comprobanteVenta}): Aplicados $" . number_format($montoFacturar, 2, ',', '.') . " de Saldo a Favor.",
-                                'origen_accion'  => 'saldo_a_favor',
+                            $nue = round($ant - $cant, 2);
+                            $stockRow->update(['stock' => $nue]);
+                            $descStock = true;
+                            ProductoMovimiento::create([
+                                'producto_id'     => $prod->id,
+                                'sucursal_id'     => $sucursal->id,
+                                'tipo'            => 'venta',
+                                'cantidad'        => -$cant,
+                                'stock_anterior'  => $ant,
+                                'stock_nuevo'     => $nue,
+                                'precio_costo'    => $prod->precio_costo ?? 0,
+                                'precio_venta'    => (float) $itL['precio_unitario'],
+                                'usuario_id'      => $user?->id,
+                                'comprobante'     => $venta->comprobante,
+                                'motivo'          => "Entrega por Cambio Directo ({$venta->comprobante})",
+                                'referencia_type' => Venta::class,
+                                'referencia_id'   => $venta->id,
                             ]);
                         }
-                    } else {
-                        // Diferencia == 0 o diferencia < 0: se registra la venta con sus artículos vendidos sin facturar en ARCA
-                        $tipoComprobanteVenta = 'REMITO';
-                        $comprobanteVenta = sprintf('CAM-%05d-%08d', $pvNumero, $numVenta);
-                        $tipoEmisionVenta = null;
-                        $medioFinal = 'cambio';
-                        $idMedioPagoFinal = null;
-                        $pagosFinal = [[
-                            'medio_pago' => 'cambio',
-                            'nombre'     => "Cubierto por NC {$nc->comprobante}",
-                            'monto'      => 0,
-                            'tipo_base'  => 'otro',
-                        ]];
-                        $descuentoVenta = $totalLleva;
-                        $totalVenta = 0.00;
                     }
 
-                    $ventaNueva = Venta::create([
-                        'id_sucursal'         => $sucursal->id,
-                        'id_punto_venta'      => $puntoVenta?->id,
-                        'tipo_emision'        => $tipoEmisionVenta,
-                        'id_usuario'          => $user?->id ?? 1,
-                        'id_cliente'          => $cliente?->id,
-                        'id_caja_sesion'      => $cajaActiva->id,
-                        'cliente_nombre'      => $clienteNombre,
-                        'cliente_documento'   => $clienteDoc,
-                        'punto_venta'         => $pvNumero,
-                        'numero_factura'      => $numVenta,
-                        'comprobante'         => $comprobanteVenta,
-                        'tipo_comprobante'    => $tipoComprobanteVenta,
-                        'fecha'               => now(),
-                        'medio_pago'          => $medioFinal,
-                        'id_medio_pago'       => $idMedioPagoFinal,
-                        'pagos'               => $pagosFinal,
-                        'numero_cupon'        => $diferencia > 0 ? ($validated['numero_cupon'] ?? null) : null,
-                        'subtotal'            => $totalLleva,
-                        'recargo'             => $diferencia > 0 ? $recargoFinanciacion : 0,
-                        'descuento'           => $descuentoVenta,
-                        'total'               => $totalVenta,
-                        'id_credito'          => $idCredito,
-                        'cuotas_credito'      => ($diferencia > 0 && $esCredito) ? $cuotasNum : null,
-                        'valor_cuota_credito' => ($diferencia > 0 && $esCredito) ? $valorCuotaRef : null,
-                        'estado'              => 'completada',
-                        'observaciones'       => $notaCambio,
-                        'datos_fiscales'      => [
-                            'es_cambio_directo'              => true,
-                            'rol_cambio'                     => 'venta_cambio',
-                            'cambio_nc_vinculada_id'         => $nc->id,
-                            'cambio_nc_vinculada_comprobante'=> $nc->comprobante,
-                            'total_devuelve'                 => $totalDevuelve,
-                            'total_lleva'                    => $totalLleva,
-                            'diferencia'                     => $diferencia,
-                            'items_devuelve'                 => $itemsDevuelve,
-                            'items_lleva'                    => $itemsLleva,
-                        ],
-                    ]);
-
-                    // Vincular la venta creada dentro de la Nota de Crédito
-                    $dfNc = $nc->datos_fiscales ?? [];
-                    $dfNc['cambio_venta_vinculada_id'] = $ventaNueva->id;
-                    $dfNc['cambio_venta_vinculada_comprobante'] = $ventaNueva->comprobante;
-                    $nc->update(['datos_fiscales' => $dfNc]);
-
-                    // 2. Descontar stock de artículos nuevos que lleva y guardarlos SIEMPRE en venta_items de $ventaNueva
-                    foreach ($itemsLleva as $itL) {
-                        $cant = (float) $itL['cantidad'];
-                        $descStock = false;
-                        $reajustarItem = $reajustarStockFaltante || !empty($itL['reajustar_recuento']);
-                        if (!empty($itL['id_producto'])) {
-                            $prod = Producto::find($itL['id_producto']);
-                            if ($prod && $prod->controla_stock) {
-                                $stockRow = ProductoStock::firstOrCreate(
-                                    ['producto_id' => $prod->id, 'sucursal_id' => $sucursal->id],
-                                    ['stock' => 0, 'precio_venta' => $prod->precio_venta]
-                                );
-                                $ant = (float) $stockRow->stock;
-                                if ($ant < $cant) {
-                                    if ($reajustarItem) {
-                                        $faltante = round($cant - max(0, $ant), 2);
-                                        $stockTrasRecuento = round($ant + $faltante, 2);
-                                        $stockRow->update(['stock' => $stockTrasRecuento]);
-                                        ProductoMovimiento::create([
-                                            'producto_id'     => $prod->id,
-                                            'sucursal_id'     => $sucursal->id,
-                                            'tipo'            => 'correccion',
-                                            'cantidad'        => $faltante,
-                                            'stock_anterior'  => $ant,
-                                            'stock_nuevo'     => $stockTrasRecuento,
-                                            'precio_costo'    => $prod->precio_costo ?? 0,
-                                            'precio_venta'    => (float) $itL['precio_unitario'],
-                                            'usuario_id'      => $user?->id,
-                                            'comprobante'     => 'RECUENTO-POS',
-                                            'motivo'          => "Recuento físico automático en Cambio Directo ({$ventaNueva->comprobante})",
-                                            'observaciones'   => "Ajuste de stock en mostrador ({$sucursal->nombre}) por entrega de cambio sin stock.",
-                                            'referencia_type' => Venta::class,
-                                            'referencia_id'   => $ventaNueva->id,
-                                        ]);
-                                        $ant = $stockTrasRecuento;
-                                    } else {
-                                        $productoSinStockError = [
-                                            'id'             => $prod->id,
-                                            'codigo'         => $prod->codigo,
-                                            'codigo_barra'   => $prod->codigo_barra,
-                                            'descripcion'    => $prod->descripcion,
-                                            'precio_venta'   => (float) $itL['precio_unitario'],
-                                            'controla_stock' => true,
-                                            'stock'          => $ant,
-                                            'solicitado'     => $cant,
-                                            'faltante'       => round($cant - max(0, $ant), 2),
-                                        ];
-                                        throw new \Exception("Stock insuficiente para '{$prod->descripcion}' en {$sucursal->nombre}. Disponible: {$ant}, solicitado: {$cant}. Realice la corrección por recuento físico antes de continuar.");
-                                    }
-                                }
-                                $nue = round($ant - $cant, 2);
-                                $stockRow->update(['stock' => $nue]);
-                                $descStock = true;
-                                ProductoMovimiento::create([
-                                    'producto_id'     => $prod->id,
-                                    'sucursal_id'     => $sucursal->id,
-                                    'tipo'            => 'venta',
-                                    'cantidad'        => -$cant,
-                                    'stock_anterior'  => $ant,
-                                    'stock_nuevo'     => $nue,
-                                    'precio_costo'    => $prod->precio_costo ?? 0,
-                                    'precio_venta'    => (float) $itL['precio_unitario'],
-                                    'usuario_id'      => $user?->id,
-                                    'comprobante'     => $ventaNueva->comprobante,
-                                    'motivo'          => "Entrega por Cambio Directo ({$ventaNueva->comprobante})",
-                                    'referencia_type' => Venta::class,
-                                    'referencia_id'   => $ventaNueva->id,
-                                ]);
-                                $prod->fecha_ultima_venta = now();
-                                $prod->total_ventas_unidades = (float) $prod->total_ventas_unidades + $cant;
-                                $prod->total_ventas_operaciones = (int) $prod->total_ventas_operaciones + 1;
-                                $prod->save();
-                            }
-                        }
-
+                    if ($diferencia >= 0) {
                         VentaItem::create([
-                            'id_venta'             => $ventaNueva->id,
+                            'id_venta'             => $venta->id,
                             'id_producto'          => $itL['id_producto'] ?? null,
                             'codigo_producto'      => $itL['codigo_producto'] ?? null,
                             'descripcion'          => $itL['descripcion'],
@@ -3170,10 +3262,9 @@ class VentaController extends Controller
                     }
                 }
 
-                // 3. Emitir en ARCA ÚNICAMENTE el comprobante que tiene diferencia fiscal (diferencia != 0)
-                $principal = ($diferencia >= 0 && $ventaNueva) ? $ventaNueva : $nc;
+                // 3. Emitir en ARCA si corresponde (diferencia != 0 y PV es ARCA WSFE)
                 if (abs($diferencia) >= 0.01 && $puntoVenta && $puntoVenta->tipo_emision === 'arca_wsfe') {
-                    $tipoCbteAfip = match ($principal->tipo_comprobante) {
+                    $tipoCbteAfip = match ($venta->tipo_comprobante) {
                         'FACTURA_A'      => 1,
                         'NOTA_CREDITO_A' => 3,
                         'FACTURA_B'      => 6,
@@ -3183,102 +3274,52 @@ class VentaController extends Controller
                         default          => 6,
                     };
                     $arcaService = app(ArcaWsfeService::class);
-                    $resArca = $arcaService->emitirFactura($puntoVenta, $principal, $tipoCbteAfip);
-                    $pref = $principal->isNotaCredito() ? 'NC-' : '';
-                    $nuevoComprobante = sprintf($pref . '%05d-%08d', $pvNumero, $resArca['numero_factura']);
-                    $dfMerged = array_merge($principal->datos_fiscales ?? [], $resArca);
-                    $principal->update([
+                    $resArca = $arcaService->emitirFactura($puntoVenta, $venta, $tipoCbteAfip);
+                    $pref = $venta->isNotaCredito() ? 'NC-' : '';
+                    $dfMerged = array_merge($venta->datos_fiscales ?? [], $resArca);
+                    $venta->update([
                         'numero_factura'  => $resArca['numero_factura'],
-                        'comprobante'     => $nuevoComprobante,
+                        'comprobante'     => sprintf($pref . '%05d-%08d', $pvNumero, $resArca['numero_factura']),
                         'cae'             => $resArca['cae'],
                         'cae_vencimiento' => $resArca['cae_vencimiento'],
                         'afip_qr'         => $resArca['afip_qr'],
                         'datos_fiscales'  => $dfMerged,
                     ]);
-
-                    // Sincronizar número oficial de ARCA en el comprobante vinculado
-                    if ($principal->id === $nc->id && $ventaNueva) {
-                        $dfV = $ventaNueva->datos_fiscales ?? [];
-                        $dfV['cambio_nc_vinculada_comprobante'] = $nuevoComprobante;
-                        $ventaNueva->update(['datos_fiscales' => $dfV]);
-                    } elseif ($ventaNueva && $principal->id === $ventaNueva->id) {
-                        $dfN = $nc->datos_fiscales ?? [];
-                        $dfN['cambio_venta_vinculada_comprobante'] = $nuevoComprobante;
-                        $nc->update(['datos_fiscales' => $dfN]);
-                    }
                 }
 
-                return [
-                    'principal'   => $principal->fresh(),
-                    'nc'          => $nc->fresh(),
-                    'venta_nueva' => $ventaNueva?->fresh(),
-                ];
+                return $venta;
             });
-
-            /** @var Venta $venta */
-            $venta = $resultado['principal'];
-            /** @var Venta $nc */
-            $nc = $resultado['nc'];
-            /** @var Venta|null $ventaNueva */
-            $ventaNueva = $resultado['venta_nueva'];
 
             $pvConfig = $puntoVenta ?? $venta->puntoVenta;
 
-            $vinculado = ($venta->id === $nc->id) ? $ventaNueva : $nc;
-
             return response()->json([
-                'success'                           => true,
-                'venta_id'                          => $venta->id,
-                'comprobante'                       => $venta->comprobante,
-                'tipo_comprobante'                  => $venta->tipo_comprobante,
-                'tipo_comprobante_nombre'           => abs($diferencia) < 0.01 ? 'Comprobante de Cambio' : $venta->tipo_comprobante_nombre,
-                'estado'                            => $venta->estado,
-                'es_cambio_directo'                 => true,
-                'diferencia'                        => $diferencia,
-                'es_nota_credito'                   => $venta->isNotaCredito(),
-                'total'                             => (float) $venta->total,
-                'tipo_emision'                      => $venta->tipo_emision,
-                'formato_impresion'                 => $pvConfig ? $pvConfig->formato_impresion : 'a5',
-                'cae'                               => $venta->cae,
-                'cae_vencimiento'                   => $venta->cae_vencimiento ? $venta->cae_vencimiento->format('d/m/Y') : null,
-                'afip_qr'                           => $venta->afip_qr,
-                'nc_id'                             => $nc->id,
-                'nc_comprobante'                    => $nc->comprobante,
-                'nc_url'                            => route('ventas.show', $nc->id),
-                'nc_imprimir_url'                   => route('ventas.imprimir', ['venta' => $nc->id, 'formato' => 'a5']),
-                'venta_cambio_id'                   => $ventaNueva?->id,
-                'venta_cambio_comprobante'          => $ventaNueva?->comprobante,
-                'venta_cambio_url'                  => $ventaNueva ? route('ventas.show', $ventaNueva->id) : null,
-                'venta_cambio_imprimir_url'         => $ventaNueva ? route('ventas.imprimir', ['venta' => $ventaNueva->id, 'formato' => 'a5']) : null,
-                'comprobante_vinculado_id'          => $vinculado?->id,
-                'comprobante_vinculado_numero'      => $vinculado?->comprobante,
-                'comprobante_vinculado_label'       => $vinculado ? ($vinculado->isNotaCredito() ? 'Nota de Crédito (Devolución)' : 'Venta de Cambio (Mercadería)') : null,
-                'comprobante_vinculado_url'         => $vinculado ? route('ventas.show', $vinculado->id) : null,
-                'comprobante_vinculado_imprimir_url'=> $vinculado ? route('ventas.imprimir', ['venta' => $vinculado->id, 'formato' => 'a5']) : null,
-                'hasar_config'                      => ($venta->tipo_emision === 'fiscal_hasar' && $pvConfig && abs($diferencia) >= 0.01) ? [
-                    'puerto_local'  => $pvConfig->configuracion['puerto_local'] ?? 8585,
-                    'hasar_ip'      => $pvConfig->configuracion['hasar_ip'] ?? '',
-                    'hasar_puerto'  => (int) (($pvConfig->configuracion['hasar_puerto'] ?? 20000) == 2000 ? 20000 : ($pvConfig->configuracion['hasar_puerto'] ?? 20000)),
-                    'modelo'        => $pvConfig->configuracion['modelo'] ?? 'SMH/PT-250F',
-                    'letra'         => $venta->letra_comprobante,
-                    'es_exento_iva' => $venta->esExentoIva(),
-                ] : null,
-                'redirect_url'                      => route('ventas.show', $venta->id),
-                'ticket_url'                        => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'ticket']),
-                'a5_url'                            => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'a5']),
-                'a4_url'                            => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'a4']),
-                'enviar_email_url'                  => route('ventas.enviar-email', $venta->id),
-                'cliente_email'                     => $venta->cliente?->email ?: '',
-                'id_credito'                        => $venta->id_credito,
-                'pagare_url'                        => $venta->id_credito ? route('creditos.pagare', $venta->id_credito) : null,
+                'success'                 => true,
+                'venta_id'                => $venta->id,
+                'comprobante'             => $venta->comprobante,
+                'tipo_comprobante'        => $venta->tipo_comprobante,
+                'tipo_comprobante_nombre' => abs($diferencia) < 0.01 ? 'Comprobante de Cambio' : $venta->tipo_comprobante_nombre,
+                'estado'                  => $venta->estado,
+                'es_cambio_directo'       => true,
+                'diferencia'              => $diferencia,
+                'es_nota_credito'         => $venta->isNotaCredito(),
+                'total'                   => (float) $venta->total,
+                'tipo_emision'            => $venta->tipo_emision,
+                'formato_impresion'       => $pvConfig ? $pvConfig->formato_impresion : 'a5',
+                'cae'                     => $venta->cae,
+                'cae_vencimiento'         => $venta->cae_vencimiento ? $venta->cae_vencimiento->format('d/m/Y') : null,
+                'afip_qr'                 => $venta->afip_qr,
+                'redirect_url'            => route('ventas.show', $venta->id),
+                'ticket_url'              => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'ticket']),
+                'a5_url'                  => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'a5']),
+                'a4_url'                  => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'a4']),
+                'enviar_email_url'        => route('ventas.enviar-email', $venta->id),
+                'cliente_email'           => $venta->cliente?->email ?: '',
+                'id_credito'              => $venta->id_credito,
+                'pagare_url'              => $venta->id_credito ? route('creditos.pagare', $venta->id_credito) : null,
             ]);
         } catch (\Throwable $e) {
             Log::error("Error en cambio directo POS: " . $e->getMessage());
-            $errPayload = ['error' => $e->getMessage()];
-            if ($productoSinStockError) {
-                $errPayload['producto_sin_stock'] = $productoSinStockError;
-            }
-            return response()->json($errPayload, 422);
+            return response()->json(['error' => $e->getMessage()], 422);
         }
     }
 
@@ -3433,26 +3474,15 @@ class VentaController extends Controller
         }
 
         $items = [];
-        if (($venta->datos_fiscales['es_cambio_directo'] ?? false) && (float) $venta->total > 0 && (float) $venta->descuento > 0) {
+        foreach ($venta->items as $idx => $it) {
             $items[] = [
-                'id'              => 'CAMBIO',
-                'codigo'          => 'CAMBIO',
-                'descripcion'     => $venta->isNotaCredito() ? 'Nota de Crédito por Cambio de Mercadería' : 'Diferencia por Cambio de Mercadería',
-                'cantidad'        => 1.0,
-                'precio_unitario' => (float) $venta->total,
+                'id'              => (string) ($it->id_producto ?? ($idx + 1)),
+                'codigo'          => (string) ($it->producto?->codigo_barra ?? $it->producto?->codigo ?? ('VAR' . ($idx + 1))),
+                'descripcion'     => $it->descripcion,
+                'cantidad'        => (float) $it->cantidad,
+                'precio_unitario' => (float) $it->precio_unitario,
                 'alicuota_iva'    => $venta->esExentoIva() ? 0.0 : 21.0,
             ];
-        } else {
-            foreach ($venta->items as $idx => $it) {
-                $items[] = [
-                    'id'              => (string) ($it->id_producto ?? ($idx + 1)),
-                    'codigo'          => (string) ($it->producto?->codigo_barra ?? $it->producto?->codigo ?? ('VAR' . ($idx + 1))),
-                    'descripcion'     => $it->descripcion,
-                    'cantidad'        => (float) $it->cantidad,
-                    'precio_unitario' => (float) $it->precio_unitario,
-                    'alicuota_iva'    => $venta->esExentoIva() ? 0.0 : 21.0,
-                ];
-            }
         }
 
         $pagosPayload = [];
