@@ -170,7 +170,7 @@
         },
         modalDevolver: false,
         devMotivo: '',
-        devDestino: '{{ $venta->id_cliente ? 'saldo_a_favor' : 'saldo_a_favor' }}',
+        devDestino: '{{ $venta->id_cliente ? 'saldo_a_favor' : 'efectivo' }}',
         devClienteId: {{ $venta->id_cliente ? (int) $venta->id_cliente : 'null' }},
         devClienteNombre: @js($venta->cliente?->nombre ?? ''),
         devClienteQuery: '',
@@ -447,12 +447,10 @@
                        class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase shadow-sm transition">
                         🖨️ Imprimir Nota de Crédito
                     </a>
-                    @if(session('nc_cliente_id'))
-                        <a href="{{ route('ventas.create', ['id_cliente' => session('nc_cliente_id')]) }}"
-                           class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase shadow-sm transition">
-                            🛒 Ir al POS a Facturar el Cambio
-                        </a>
-                    @endif
+                    <a href="{{ session('nc_cliente_id') ? route('ventas.create', ['id_cliente' => session('nc_cliente_id')]) : route('ventas.create') }}"
+                       class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase shadow-sm transition">
+                        🛒 Ir al POS a Facturar el Cambio
+                    </a>
                 </div>
             </div>
         @endif

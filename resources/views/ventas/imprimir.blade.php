@@ -239,7 +239,7 @@
                 </div>
                 @if((float)$venta->descuento > 0)
                     <div class="flex justify-between text-emerald-800 font-bold">
-                        <span>Descuento:</span>
+                        <span>{{ ($venta->datos_fiscales['es_cambio_directo'] ?? false) ? 'Mercadería devuelta (Cambio):' : 'Descuento:' }}</span>
                         <span>-${{ number_format((float)$venta->descuento, 2, ',', '.') }}</span>
                     </div>
                 @endif
@@ -604,8 +604,14 @@
                                         </div>
                                     @endif
                                     @if((float)$venta->descuento > 0)
+                                        @if($venta->esExentoIva() && ($venta->datos_fiscales['es_cambio_directo'] ?? false))
+                                            <div class="flex justify-between text-slate-600">
+                                                <span>Subtotal mercadería nueva:</span>
+                                                <span>${{ number_format((float)$venta->subtotal, 2, ',', '.') }}</span>
+                                            </div>
+                                        @endif
                                         <div class="flex justify-between text-emerald-700 font-bold">
-                                            <span>Descuento / Bonificación:</span>
+                                            <span>{{ ($venta->datos_fiscales['es_cambio_directo'] ?? false) ? 'Mercadería devuelta (Cambio):' : 'Descuento / Bonificación:' }}</span>
                                             <span>-${{ number_format((float)$venta->descuento, 2, ',', '.') }}</span>
                                         </div>
                                     @endif

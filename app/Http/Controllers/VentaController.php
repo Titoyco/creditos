@@ -2569,6 +2569,13 @@ class VentaController extends Controller
     public function cambioDirecto(Request $request)
     {
         $input = $request->all();
+        if (isset($input['cliente_documento']) && $input['cliente_documento'] !== null) {
+            $docNorm = trim((string) $input['cliente_documento']);
+            $input['cliente_documento'] = $docNorm === '' ? null : $docNorm;
+        }
+        if (isset($input['cliente_nombre']) && $input['cliente_nombre'] !== null) {
+            $input['cliente_nombre'] = trim((string) $input['cliente_nombre']);
+        }
         foreach (['items_devuelve', 'items_lleva'] as $kList) {
             if (isset($input[$kList]) && is_array($input[$kList])) {
                 foreach ($input[$kList] as &$row) {
@@ -2596,6 +2603,7 @@ class VentaController extends Controller
                 'cuotas'                            => 'nullable|integer|min:1|max:12',
                 'numero_cupon'                      => 'nullable|string|max:100',
                 'autorizado_vendedor'               => 'nullable|boolean',
+                'reajustar_stock_faltante'          => 'nullable|boolean',
                 'destino_favor'                     => 'nullable|in:saldo_a_favor,cuenta_corriente,efectivo,sin_movimiento',
                 'observaciones'                     => 'nullable|string|max:500',
                 'items_devuelve'                    => 'required|array|min:1',
@@ -2610,6 +2618,7 @@ class VentaController extends Controller
                 'items_lleva.*.descripcion'         => 'required|string|max:255',
                 'items_lleva.*.cantidad'            => 'required|numeric|min:0.01',
                 'items_lleva.*.precio_unitario'     => 'required|numeric|min:0',
+                'items_lleva.*.reajustar_recuento'  => 'nullable|boolean',
             ], [
                 'items_devuelve.required' => 'Debe cargar al menos un artículo que el cliente devuelve.',
                 'items_devuelve.min'      => 'Debe cargar al menos un artículo que el cliente devuelve.',
@@ -2624,7 +2633,10 @@ class VentaController extends Controller
 
         $cajaActiva = CajaSesion::activaParaSucursal($sucursal->id);
         if (!$cajaActiva) {
-            return response()->json(['error' => "Debe abrir la caja diaria de {$sucursal->nombre} antes de operar."], 422);
+            return response()->json([
+                'error'             => "Debe abrir la caja diaria de {$sucursal->nombre} antes de operar.",
+                'requiere_apertura' => true,
+            ], 422);
         }
 
         $itemsDevuelve = $validated['items_devuelve'];
@@ -2650,7 +2662,7 @@ class VentaController extends Controller
 
         $diferencia = round($totalLleva - $totalDevuelve, 2);
         $cliente = !empty($validated['id_cliente']) ? Cliente::find($validated['id_cliente']) : null;
-        $clienteNombre = $cliente?->nombre ?? ($validated['cliente_nombre'] ?: 'CONSUMIDOR FINAL');
+        $clienteNombre = $cliente?->nombre ?? (trim((string) ($validated['cliente_nombre'] ?? '')) ?: 'CONSUMIDOR FINAL');
         $clienteDoc = $cliente?->dni ?? ($validated['cliente_documento'] ?? null);
 
         $tipoFacturaBase = $validated['tipo_factura'] ?? 'FACTURA_B';
@@ -2667,7 +2679,8 @@ class VentaController extends Controller
         $esCtaCte = ($diferencia > 0 && ($medioPago === 'cuenta_corriente' || $medioPagoModel?->tipo_base === 'ctacte'));
         $esSaldoFavor = ($diferencia > 0 && ($medioPago === 'saldo_a_favor' || $medioPagoModel?->tipo_base === 'saldo_favor'));
         $autorizadoVendedor = $request->boolean('autorizado_vendedor');
-        $destinoFavor = $validated['destino_favor'] ?? ($cliente && $cliente->deuda_cuenta_corriente > 0 ? 'cuenta_corriente' : 'saldo_a_favor');
+        $reajustarStockFaltante = $request->boolean('reajustar_stock_faltante');
+        $destinoFavor = $validated['destino_favor'] ?? ($cliente ? ($cliente->deuda_cuenta_corriente > 0 ? 'cuenta_corriente' : 'saldo_a_favor') : 'efectivo');
 
         // Validaciones previas según el caso de diferencia
         $presentacion = null;
@@ -2721,6 +2734,8 @@ class VentaController extends Controller
             ? PuntoVenta::where('id_sucursal', $sucursal->id)->find($idPuntoVenta)
             : PuntoVenta::where('id_sucursal', $sucursal->id)->where('activo', true)->first();
 
+        $productoSinStockError = null;
+
         try {
             $venta = DB::transaction(function () use (
                 $sucursal,
@@ -2746,7 +2761,9 @@ class VentaController extends Controller
                 $valorCuotaRef,
                 $recargoFinanciacion,
                 $destinoFavor,
-                $validated
+                $reajustarStockFaltante,
+                $validated,
+                &$productoSinStockError
             ) {
                 $pvNumero = $puntoVenta ? $puntoVenta->numero : $sucursal->id;
                 $numInterno = $sucursal->siguienteNumeroComprobante();
@@ -3053,6 +3070,7 @@ class VentaController extends Controller
                 foreach ($itemsLleva as $itL) {
                     $cant = (float) $itL['cantidad'];
                     $descStock = false;
+                    $reajustarItem = $reajustarStockFaltante || !empty($itL['reajustar_recuento']);
                     if (!empty($itL['id_producto'])) {
                         $prod = Producto::find($itL['id_producto']);
                         if ($prod && $prod->controla_stock) {
@@ -3062,7 +3080,41 @@ class VentaController extends Controller
                             );
                             $ant = (float) $stockRow->stock;
                             if ($ant < $cant) {
-                                throw new \Exception("Stock insuficiente para '{$prod->descripcion}' en {$sucursal->nombre}. Disponible: {$ant}, solicitado: {$cant}.");
+                                if ($reajustarItem) {
+                                    $faltante = round($cant - max(0, $ant), 2);
+                                    $stockTrasRecuento = round($ant + $faltante, 2);
+                                    $stockRow->update(['stock' => $stockTrasRecuento]);
+                                    ProductoMovimiento::create([
+                                        'producto_id'     => $prod->id,
+                                        'sucursal_id'     => $sucursal->id,
+                                        'tipo'            => 'correccion',
+                                        'cantidad'        => $faltante,
+                                        'stock_anterior'  => $ant,
+                                        'stock_nuevo'     => $stockTrasRecuento,
+                                        'precio_costo'    => $prod->precio_costo ?? 0,
+                                        'precio_venta'    => (float) $itL['precio_unitario'],
+                                        'usuario_id'      => $user?->id,
+                                        'comprobante'     => 'RECUENTO-POS',
+                                        'motivo'          => "Recuento físico automático en Cambio Directo ({$venta->comprobante})",
+                                        'observaciones'   => "Ajuste de stock en mostrador ({$sucursal->nombre}) por entrega de cambio sin stock.",
+                                        'referencia_type' => Venta::class,
+                                        'referencia_id'   => $venta->id,
+                                    ]);
+                                    $ant = $stockTrasRecuento;
+                                } else {
+                                    $productoSinStockError = [
+                                        'id'             => $prod->id,
+                                        'codigo'         => $prod->codigo,
+                                        'codigo_barra'   => $prod->codigo_barra,
+                                        'descripcion'    => $prod->descripcion,
+                                        'precio_venta'   => (float) $itL['precio_unitario'],
+                                        'controla_stock' => true,
+                                        'stock'          => $ant,
+                                        'solicitado'     => $cant,
+                                        'faltante'       => round($cant - max(0, $ant), 2),
+                                    ];
+                                    throw new \Exception("Stock insuficiente para '{$prod->descripcion}' en {$sucursal->nombre}. Disponible: {$ant}, solicitado: {$cant}. Realice la corrección por recuento físico antes de continuar.");
+                                }
                             }
                             $nue = round($ant - $cant, 2);
                             $stockRow->update(['stock' => $nue]);
@@ -3082,6 +3134,12 @@ class VentaController extends Controller
                                 'referencia_type' => Venta::class,
                                 'referencia_id'   => $venta->id,
                             ]);
+                            if ($diferencia >= 0) {
+                                $prod->fecha_ultima_venta = now();
+                                $prod->total_ventas_unidades = (float) $prod->total_ventas_unidades + $cant;
+                                $prod->total_ventas_operaciones = (int) $prod->total_ventas_operaciones + 1;
+                                $prod->save();
+                            }
                         }
                     }
 
@@ -3147,6 +3205,14 @@ class VentaController extends Controller
                 'cae'                     => $venta->cae,
                 'cae_vencimiento'         => $venta->cae_vencimiento ? $venta->cae_vencimiento->format('d/m/Y') : null,
                 'afip_qr'                 => $venta->afip_qr,
+                'hasar_config'            => ($venta->tipo_emision === 'fiscal_hasar' && $pvConfig && abs($diferencia) >= 0.01) ? [
+                    'puerto_local'  => $pvConfig->configuracion['puerto_local'] ?? 8585,
+                    'hasar_ip'      => $pvConfig->configuracion['hasar_ip'] ?? '',
+                    'hasar_puerto'  => (int) (($pvConfig->configuracion['hasar_puerto'] ?? 20000) == 2000 ? 20000 : ($pvConfig->configuracion['hasar_puerto'] ?? 20000)),
+                    'modelo'        => $pvConfig->configuracion['modelo'] ?? 'SMH/PT-250F',
+                    'letra'         => $venta->letra_comprobante,
+                    'es_exento_iva' => $venta->esExentoIva(),
+                ] : null,
                 'redirect_url'            => route('ventas.show', $venta->id),
                 'ticket_url'              => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'ticket']),
                 'a5_url'                  => route('ventas.imprimir', ['venta' => $venta->id, 'formato' => 'a5']),
@@ -3158,7 +3224,11 @@ class VentaController extends Controller
             ]);
         } catch (\Throwable $e) {
             Log::error("Error en cambio directo POS: " . $e->getMessage());
-            return response()->json(['error' => $e->getMessage()], 422);
+            $errPayload = ['error' => $e->getMessage()];
+            if ($productoSinStockError) {
+                $errPayload['producto_sin_stock'] = $productoSinStockError;
+            }
+            return response()->json($errPayload, 422);
         }
     }
 
@@ -3313,15 +3383,26 @@ class VentaController extends Controller
         }
 
         $items = [];
-        foreach ($venta->items as $idx => $it) {
+        if (($venta->datos_fiscales['es_cambio_directo'] ?? false) && (float) $venta->total > 0 && (float) $venta->descuento > 0) {
             $items[] = [
-                'id'              => (string) ($it->id_producto ?? ($idx + 1)),
-                'codigo'          => (string) ($it->producto?->codigo_barra ?? $it->producto?->codigo ?? ('VAR' . ($idx + 1))),
-                'descripcion'     => $it->descripcion,
-                'cantidad'        => (float) $it->cantidad,
-                'precio_unitario' => (float) $it->precio_unitario,
+                'id'              => 'CAMBIO',
+                'codigo'          => 'CAMBIO',
+                'descripcion'     => $venta->isNotaCredito() ? 'Nota de Crédito por Cambio de Mercadería' : 'Diferencia por Cambio de Mercadería',
+                'cantidad'        => 1.0,
+                'precio_unitario' => (float) $venta->total,
                 'alicuota_iva'    => $venta->esExentoIva() ? 0.0 : 21.0,
             ];
+        } else {
+            foreach ($venta->items as $idx => $it) {
+                $items[] = [
+                    'id'              => (string) ($it->id_producto ?? ($idx + 1)),
+                    'codigo'          => (string) ($it->producto?->codigo_barra ?? $it->producto?->codigo ?? ('VAR' . ($idx + 1))),
+                    'descripcion'     => $it->descripcion,
+                    'cantidad'        => (float) $it->cantidad,
+                    'precio_unitario' => (float) $it->precio_unitario,
+                    'alicuota_iva'    => $venta->esExentoIva() ? 0.0 : 21.0,
+                ];
+            }
         }
 
         $pagosPayload = [];
