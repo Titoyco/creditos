@@ -455,6 +455,37 @@
             </div>
         @endif
 
+        @if(($venta->datos_fiscales['es_cambio_directo'] ?? false) && (!empty($venta->datos_fiscales['cambio_nc_vinculada_id']) || !empty($venta->datos_fiscales['cambio_venta_vinculada_id'])))
+            @php
+                $dfCambio = $venta->datos_fiscales ?? [];
+                $vincId = $dfCambio['cambio_nc_vinculada_id'] ?? $dfCambio['cambio_venta_vinculada_id'] ?? null;
+                $vincComp = $dfCambio['cambio_nc_vinculada_comprobante'] ?? $dfCambio['cambio_venta_vinculada_comprobante'] ?? ('#' . $vincId);
+                $vincEsNc = !empty($dfCambio['cambio_nc_vinculada_id']);
+            @endphp
+            <div class="p-3.5 bg-teal-50 dark:bg-teal-950/40 border border-teal-300 dark:border-teal-800 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div class="text-xs text-teal-950 dark:text-teal-100 space-y-0.5">
+                    <span class="font-black uppercase block">
+                        🔄 Operación de Cambio / Devolución — {{ $venta->isNotaCredito() ? 'Nota de Crédito (Mercadería devuelta)' : 'Nueva Venta (Mercadería que lleva)' }}
+                    </span>
+                    <div class="text-[11px] text-teal-800 dark:text-teal-300 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        <span>Devuelto: <strong class="font-mono">$ {{ number_format((float) ($dfCambio['total_devuelve'] ?? 0), 2, ',', '.') }}</strong></span>
+                        <span>• Llevado: <strong class="font-mono">$ {{ number_format((float) ($dfCambio['total_lleva'] ?? 0), 2, ',', '.') }}</strong></span>
+                        <span>• {{ $vincEsNc ? 'Nota de Crédito vinculada:' : 'Nueva Venta vinculada:' }} <strong class="font-mono">{{ $vincComp }}</strong></span>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <a href="{{ route('ventas.show', $vincId) }}"
+                       class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-black text-xs uppercase shadow-sm transition">
+                        {{ $vincEsNc ? '📄 Ver Nota de Crédito (' . $vincComp . ')' : '🛒 Ver Nueva Venta (' . $vincComp . ')' }}
+                    </a>
+                    <a href="{{ route('ventas.imprimir', ['venta' => $vincId, 'formato' => 'a5']) }}" target="_blank"
+                       class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-teal-100 text-teal-800 dark:text-teal-200 border border-teal-300 dark:border-teal-700 font-bold text-xs uppercase transition">
+                        🖨️ Imprimir
+                    </a>
+                </div>
+            </div>
+        @endif
+
         @if(count($devolucionesPrevias) > 0)
             <div class="bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 rounded-xl p-3 space-y-2">
                 <div class="flex items-center justify-between">

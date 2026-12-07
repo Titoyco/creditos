@@ -1658,7 +1658,16 @@
                                     </span>
                                 </template>
                             </div>
-                            <span class="text-xs text-slate-600 dark:text-slate-300 font-bold" x-text="'Total Facturado: $ ' + formatDinero(ventaExitosa.total)"></span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-xs text-slate-600 dark:text-slate-300 font-bold" x-text="'Total Facturado: $ ' + formatDinero(ventaExitosa.total)"></span>
+                                <template x-if="ventaExitosa.comprobante_vinculado_url">
+                                    <a :href="ventaExitosa.comprobante_vinculado_url" target="_blank"
+                                       class="inline-flex items-center gap-1 bg-teal-100 hover:bg-teal-200 text-teal-900 dark:bg-teal-950/70 dark:text-teal-200 border border-teal-300 dark:border-teal-700 text-[10px] font-black px-2 py-0.5 rounded-md transition">
+                                        <span>🔄</span>
+                                        <span x-text="(ventaExitosa.comprobante_vinculado_label || 'Comprobante vinculado') + ': #' + ventaExitosa.comprobante_vinculado_numero"></span>
+                                    </a>
+                                </template>
+                            </div>
                         </div>
                     </div>
 
@@ -2584,7 +2593,12 @@
                             enviar_email_url: data.enviar_email_url || null,
                             redirect_url: data.redirect_url,
                             id_credito: data.id_credito || null,
-                            pagare_url: data.pagare_url || null
+                            pagare_url: data.pagare_url || null,
+                            comprobante_vinculado_id: data.comprobante_vinculado_id || null,
+                            comprobante_vinculado_numero: data.comprobante_vinculado_numero || null,
+                            comprobante_vinculado_label: data.comprobante_vinculado_label || null,
+                            comprobante_vinculado_url: data.comprobante_vinculado_url || null,
+                            comprobante_vinculado_imprimir_url: data.comprobante_vinculado_imprimir_url || null
                         };
                         this.emailFacturaDestino = (data.cliente_email || this.clienteSeleccionado?.email || '').trim();
                         this.emailFacturaEstadoMsg = '';
@@ -4778,7 +4792,12 @@
                             enviar_email_url: data.enviar_email_url || null,
                             redirect_url: data.redirect_url,
                             id_credito: data.id_credito || null,
-                            pagare_url: data.pagare_url || null
+                            pagare_url: data.pagare_url || null,
+                            comprobante_vinculado_id: data.comprobante_vinculado_id || null,
+                            comprobante_vinculado_numero: data.comprobante_vinculado_numero || null,
+                            comprobante_vinculado_label: data.comprobante_vinculado_label || null,
+                            comprobante_vinculado_url: data.comprobante_vinculado_url || null,
+                            comprobante_vinculado_imprimir_url: data.comprobante_vinculado_imprimir_url || null
                         };
                         this.emailFacturaDestino = (data.cliente_email || this.clienteSeleccionado?.email || '').trim();
                         this.emailFacturaEstadoMsg = '';

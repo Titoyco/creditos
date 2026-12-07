@@ -133,7 +133,7 @@ class CambioDevolucionTest extends TestCase
             'total' => 10000,
         ]);
 
-        $venta = Venta::findOrFail($response->json('venta_id'));
+        $venta = Venta::with('items')->findOrFail($response->json('venta_id'));
         $this->assertNull($venta->id_cliente);
         $this->assertTrue($venta->es_consumidor_final);
         $this->assertEquals('CONSUMIDOR FINAL', $venta->cliente_nombre);
@@ -142,12 +142,29 @@ class CambioDevolucionTest extends TestCase
         $this->assertEquals(25000.0, (float) $venta->subtotal);
         $this->assertEquals(15000.0, (float) $venta->descuento);
         $this->assertEquals(10000.0, (float) $venta->total);
+        $this->assertCount(1, $venta->items);
+        $this->assertEquals($this->productoConStock->descripcion, $venta->items->first()->descripcion);
+
+        // También debe haberse registrado la Nota de Crédito vinculada con lo devuelto (interna, total = $0 para no duplicar facturación)
+        $ncId = $response->json('nc_id');
+        $this->assertNotNull($ncId);
+        $this->assertNotEquals($venta->id, $ncId);
+        $nc = Venta::with('items')->findOrFail($ncId);
+        $this->assertEquals('NOTA_CREDITO_B', $nc->tipo_comprobante);
+        $this->assertNull($nc->tipo_emision);
+        $this->assertEquals(15000.0, (float) $nc->subtotal);
+        $this->assertEquals(15000.0, (float) $nc->descuento);
+        $this->assertEquals(0.0, (float) $nc->total);
+        $this->assertCount(1, $nc->items);
+        $this->assertEquals($this->productoDevuelto->descripcion, $nc->items->first()->descripcion);
+        $this->assertEquals($venta->id, $nc->datos_fiscales['cambio_venta_vinculada_id']);
+        $this->assertEquals($nc->id, $venta->datos_fiscales['cambio_nc_vinculada_id']);
 
         // Stock: devuelto pasa de 2 -> 3, llevado pasa de 3 -> 2
         $this->assertEquals(3.0, (float) ProductoStock::where('producto_id', $this->productoDevuelto->id)->where('sucursal_id', $this->sucursal->id)->value('stock'));
         $this->assertEquals(2.0, (float) ProductoStock::where('producto_id', $this->productoConStock->id)->where('sucursal_id', $this->sucursal->id)->value('stock'));
 
-        // La diferencia en efectivo impacta en los totales de Caja
+        // La diferencia en efectivo impacta en los totales de Caja sin duplicar
         $totalesCaja = $this->caja->fresh()->calcularTotales();
         $this->assertEquals(10000.0, (float) $totalesCaja['efectivo']['total']);
     }
@@ -285,8 +302,9 @@ class CambioDevolucionTest extends TestCase
         $this->assertEquals(-1.0, (float) $movs[1]->cantidad);
     }
 
-    public function test_cambio_directo_sin_cliente_con_diferencia_a_favor_emite_nc_y_egreso_efectivo(): void
+    public function test_cambio_directo_sin_cliente_con_diferencia_a_favor_emite_nc_y_registra_nueva_venta_con_los_productos_llevados(): void
     {
+        // Caso real: devuelve prenda más cara ($25.000) y se venden 2 unidades de botines ($10.000 c/u = $20.000) → sobra $5.000 a favor
         $payload = [
             'id_sucursal' => $this->sucursal->id,
             'id_cliente' => null,
@@ -303,9 +321,9 @@ class CambioDevolucionTest extends TestCase
                 [
                     'id_producto' => $this->productoDevuelto->id,
                     'codigo_producto' => $this->productoDevuelto->codigo,
-                    'descripcion' => $this->productoDevuelto->descripcion,
-                    'cantidad' => 1,
-                    'precio_unitario' => 15000,
+                    'descripcion' => 'Botín Futsal Talle 38',
+                    'cantidad' => 2,
+                    'precio_unitario' => 10000,
                 ],
             ],
         ];
@@ -318,15 +336,88 @@ class CambioDevolucionTest extends TestCase
             'success' => true,
             'tipo_comprobante' => 'NOTA_CREDITO_B',
             'es_nota_credito' => true,
-            'diferencia' => -10000,
-            'total' => 10000,
+            'diferencia' => -5000,
+            'total' => 5000,
         ]);
+
+        // 1. Nota de Crédito registrada con lo devuelto (solo la diferencia $5.000 en total)
+        $nc = Venta::with('items')->findOrFail($response->json('nc_id'));
+        $this->assertEquals('NOTA_CREDITO_B', $nc->tipo_comprobante);
+        $this->assertEquals(25000.0, (float) $nc->subtotal);
+        $this->assertEquals(20000.0, (float) $nc->descuento);
+        $this->assertEquals(5000.0, (float) $nc->total);
+        $this->assertCount(1, $nc->items);
+        $this->assertEquals($this->productoConStock->descripcion, $nc->items->first()->descripcion);
+
+        // 2. Nueva Venta registrada con los 2 botines vendidos (sin facturar en ARCA, total = $0, subtotal = $20.000)
+        $ventaCambioId = $response->json('venta_cambio_id');
+        $this->assertNotNull($ventaCambioId);
+        $this->assertNotEquals($nc->id, $ventaCambioId);
+        $ventaCambio = Venta::with('items')->findOrFail($ventaCambioId);
+        $this->assertEquals('REMITO', $ventaCambio->tipo_comprobante);
+        $this->assertNull($ventaCambio->tipo_emision);
+        $this->assertStringStartsWith('CAM-', $ventaCambio->comprobante);
+        $this->assertEquals(20000.0, (float) $ventaCambio->subtotal);
+        $this->assertEquals(20000.0, (float) $ventaCambio->descuento);
+        $this->assertEquals(0.0, (float) $ventaCambio->total);
+        $this->assertCount(1, $ventaCambio->items);
+        $this->assertEquals('Botín Futsal Talle 38', $ventaCambio->items->first()->descripcion);
+        $this->assertEquals(2.0, (float) $ventaCambio->items->first()->cantidad);
+
+        // 3. Vinculación cruzada en show y listado de ventas
+        $this->assertEquals($ventaCambio->id, $nc->datos_fiscales['cambio_venta_vinculada_id']);
+        $this->assertEquals($nc->id, $ventaCambio->datos_fiscales['cambio_nc_vinculada_id']);
+
+        $showNc = $this->actingAs($this->user)->get(route('ventas.show', $nc->id));
+        $showNc->assertStatus(200);
+        $showNc->assertSee('Ver Nueva Venta');
+        $showNc->assertSee($ventaCambio->comprobante);
+
+        $showVenta = $this->actingAs($this->user)->get(route('ventas.show', $ventaCambio->id));
+        $showVenta->assertStatus(200);
+        $showVenta->assertSee('Ver Nota de Crédito');
+        $showVenta->assertSee($nc->comprobante);
+        $showVenta->assertSee('Botín Futsal Talle 38');
+
+        $indexResp = $this->actingAs($this->user)->get(route('ventas.index', ['sucursal' => $this->sucursal->id]));
+        $indexResp->assertStatus(200);
+        $indexResp->assertSee($nc->comprobante);
+        $indexResp->assertSee($ventaCambio->comprobante);
+        $indexResp->assertSee('🔄 CAMBIO', false);
 
         $this->assertDatabaseHas((new CajaMovimiento())->getTable(), [
             'id_caja_sesion' => $this->caja->id,
             'tipo' => 'retiro',
-            'monto' => 10000,
+            'monto' => 5000,
         ]);
+    }
+
+    public function test_solo_devolucion_sin_llevar_nada_crea_solo_nota_credito(): void
+    {
+        $response = $this->actingAs($this->user)->postJson(route('ventas.cambio-directo'), [
+            'id_sucursal' => $this->sucursal->id,
+            'id_cliente' => null,
+            'destino_favor' => 'efectivo',
+            'items_devuelve' => [[
+                'id_producto' => $this->productoDevuelto->id,
+                'codigo_producto' => $this->productoDevuelto->codigo,
+                'descripcion' => $this->productoDevuelto->descripcion,
+                'cantidad' => 1,
+                'precio_unitario' => 15000,
+            ]],
+            'items_lleva' => [],
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJson([
+            'success' => true,
+            'tipo_comprobante' => 'NOTA_CREDITO_B',
+            'total' => 15000,
+            'venta_cambio_id' => null,
+        ]);
+        $nc = Venta::with('items')->findOrFail($response->json('nc_id'));
+        $this->assertCount(1, $nc->items);
+        $this->assertEquals($this->productoDevuelto->descripcion, $nc->items->first()->descripcion);
     }
 
     public function test_cambio_directo_sin_cliente_sin_diferencia_genera_comprobante_interno(): void
@@ -365,6 +456,17 @@ class CambioDevolucionTest extends TestCase
             'tipo_comprobante_nombre' => 'Comprobante de Cambio',
         ]);
         $this->assertStringStartsWith('CAM-', $response->json('comprobante'));
+
+        // Ambos comprobantes registrados: NC por devuelto + Venta por cambio ($0) sin ARCA
+        $nc = Venta::with('items')->findOrFail($response->json('nc_id'));
+        $ventaCambio = Venta::with('items')->findOrFail($response->json('venta_cambio_id'));
+        $this->assertEquals('NOTA_CREDITO_B', $nc->tipo_comprobante);
+        $this->assertNull($nc->tipo_emision);
+        $this->assertNull($ventaCambio->tipo_emision);
+        $this->assertCount(1, $nc->items);
+        $this->assertCount(1, $ventaCambio->items);
+        $this->assertEquals($this->productoDevuelto->descripcion, $nc->items->first()->descripcion);
+        $this->assertEquals($this->productoConStock->descripcion, $ventaCambio->items->first()->descripcion);
     }
 
     public function test_imprimir_cambio_directo_consumidor_final_y_show_devolucion_sin_cliente(): void
