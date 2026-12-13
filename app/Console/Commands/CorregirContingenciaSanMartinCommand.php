@@ -17,6 +17,7 @@ class CorregirContingenciaSanMartinCommand extends Command
                             {--desde-numero=103064 : Primer número de factura a asignar}
                             {--fecha= : Fecha destino YYYY-MM-DD (por defecto hoy)}
                             {--pv-origen=10 : Filtrar ventas de contingencia cargadas con este punto de venta}
+                            {--caja-id= : ID específico de sesión de caja a asignar (por defecto busca la caja abierta de hoy)}
                             {--sin-caja : No asociar las ventas a la sesión de caja abierta de hoy}
                             {--dry-run : Simular sin guardar cambios en la base de datos}';
 
@@ -53,13 +54,17 @@ class CorregirContingenciaSanMartinCommand extends Command
 
         $cajaId = null;
         if (!$this->option('sin-caja')) {
-            $cajaAbierta = CajaSesion::where('id_sucursal', $sucursal->id)
-                ->where('estado', 'abierta')
-                ->orderByDesc('id')
-                ->first();
+            if ($this->option('caja-id')) {
+                $cajaId = (int) $this->option('caja-id');
+            } else {
+                $cajaAbierta = CajaSesion::where('id_sucursal', $sucursal->id)
+                    ->where('estado', 'abierta')
+                    ->orderByDesc('id')
+                    ->first();
 
-            if ($cajaAbierta && $cajaAbierta->fecha_apertura && $cajaAbierta->fecha_apertura->format('Y-m-d') === $fechaDestino) {
-                $cajaId = $cajaAbierta->id;
+                if ($cajaAbierta && $cajaAbierta->fecha_apertura && $cajaAbierta->fecha_apertura->format('Y-m-d') === $fechaDestino) {
+                    $cajaId = $cajaAbierta->id;
+                }
             }
         }
 
