@@ -92,6 +92,13 @@
                                         Retiros (-): <strong class="font-mono">-${{ number_format($totalesCajaActiva['total_retiros'], 2, ',', '.') }}</strong> ({{ $totalesCajaActiva['cant_retiros'] ?? 0 }})
                                     </span>
                                 @endif
+                                @foreach($totalesPvActiva ?? [] as $tpv)
+                                    <span class="bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 font-bold text-slate-800 dark:text-slate-200">
+                                        {{ (int)$tpv->pv > 0 ? 'PV ' . str_pad($tpv->pv, 5, '0', STR_PAD_LEFT) : 'Sin PV' }}:
+                                        <strong class="font-mono text-indigo-700 dark:text-indigo-400">${{ number_format((float)$tpv->total, 2, ',', '.') }}</strong>
+                                        <span class="text-[10px] font-normal text-slate-500">({{ $tpv->cantidad }})</span>
+                                    </span>
+                                @endforeach
                             </div>
                         </div>
                     </div>
@@ -214,6 +221,21 @@
                         ({{ number_format($totalesFiltro->cant_ventas, 0, ',', '.') }} ventas)
                     </div>
                 </div>
+
+                @if(isset($totalesPorPuntoVentaFiltro) && $totalesPorPuntoVentaFiltro->isNotEmpty())
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <span class="text-[10px] font-black uppercase text-slate-500">Por Punto de Venta:</span>
+                        @foreach($totalesPorPuntoVentaFiltro as $tpv)
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+                                <span class="font-bold text-indigo-600 dark:text-indigo-400">
+                                    {{ (int)$tpv->pv > 0 ? 'PV ' . str_pad($tpv->pv, 5, '0', STR_PAD_LEFT) : 'Sin PV' }}
+                                </span>
+                                <span class="text-slate-500 dark:text-slate-400">({{ $tpv->cantidad }})</span>
+                                <span class="font-mono font-bold text-slate-800 dark:text-slate-100">${{ number_format((float)$tpv->total, 2, ',', '.') }}</span>
+                            </span>
+                        @endforeach
+                    </div>
+                @endif
 
                 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                     <!-- Efectivo -->

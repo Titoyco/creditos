@@ -133,6 +133,11 @@ class VentaController extends Controller
             $query->where('tipo_comprobante', $request->tipo_comprobante);
         }
 
+        // 4b. Filtro por punto de venta
+        if ($request->filled('punto_venta') && $request->punto_venta !== 'all') {
+            $query->where('punto_venta', (int) $request->punto_venta);
+        }
+
         // 5. Filtro por estado
         if ($request->filled('estado') && $request->estado !== 'all') {
             $query->where('estado', $request->estado);
@@ -188,6 +193,14 @@ class VentaController extends Controller
         $totalFiltrado = (float) $kpisQuery->sum('total');
         $cantidadFiltrada = $kpisQuery->count();
 
+        $puntosVenta = PuntoVenta::orderBy('numero')->get();
+        $totalesPorPuntoVenta = (clone $query)
+            ->reorder()
+            ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
+            ->groupBy('pv')
+            ->orderBy('pv')
+            ->get();
+
         // Totales globales de la sucursal activa (excluye anuladas, presupuestos, remitos y notas de crédito)
         $facturadoHoy = (float) Venta::where('id_sucursal', $sucursalActiva?->id)
             ->whereDate('fecha', $hoy)
@@ -215,7 +228,9 @@ class VentaController extends Controller
             'totalFiltrado',
             'cantidadFiltrada',
             'facturadoHoy',
-            'facturadoMes'
+            'facturadoMes',
+            'puntosVenta',
+            'totalesPorPuntoVenta'
         ));
     }
 

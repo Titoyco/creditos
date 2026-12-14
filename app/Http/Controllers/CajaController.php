@@ -108,12 +108,13 @@ class CajaController extends Controller
         if ($request->get('export') === 'excel' || $request->get('export') === 'csv') {
             $exportQuery = clone $query;
             $filename = 'cajas_turnos_' . date('Ymd_His') . '.csv';
+            $puntosVentaExport = \App\Models\PuntoVenta::orderBy('numero')->get();
 
-            return response()->streamDownload(function () use ($exportQuery) {
+            return response()->streamDownload(function () use ($exportQuery, $puntosVentaExport) {
                 $handle = fopen('php://output', 'w');
                 fputs($handle, "\xEF\xBB\xBF"); // BOM UTF-8
 
-                fputcsv($handle, [
+                $headers = [
                     'Turno ID',
                     'Sucursal',
                     'Fecha Apertura',
@@ -135,11 +136,28 @@ class CajaController extends Controller
                     'Retiros Manuales',
                     'Cantidad Ventas',
                     'Estado',
-                ], ';');
+                ];
+                foreach ($puntosVentaExport as $pv) {
+                    $headers[] = 'PV ' . str_pad($pv->numero, 5, '0', STR_PAD_LEFT) . ($pv->nombre ? ' (' . $pv->nombre . ')' : '');
+                }
+                fputcsv($handle, $headers, ';');
 
-                $exportQuery->chunk(500, function ($chunk) use ($handle) {
+                $exportQuery->chunk(500, function ($chunk) use ($handle, $puntosVentaExport) {
+                    $cajaIds = $chunk->pluck('id')->all();
+                    $ventasPorCajaPv = \App\Models\Venta::whereIn('caja_id', $cajaIds)
+                        ->where('estado', 'completada')
+                        ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+                        ->selectRaw('caja_id, COALESCE(punto_venta, 0) as pv, SUM(total) as total')
+                        ->groupBy('caja_id', 'pv')
+                        ->get()
+                        ->groupBy('caja_id');
+
                     foreach ($chunk as $c) {
-                        fputcsv($handle, [
+                        $pvMap = [];
+                        foreach ($ventasPorCajaPv->get($c->id, collect()) as $rowPv) {
+                            $pvMap[(int) $rowPv->pv] = (float) $rowPv->total;
+                        }
+                        $row = [
                             $c->id,
                             $c->sucursal?->nombre ?? '-',
                             $c->fecha_apertura ? $c->fecha_apertura->format('d/m/Y') : '-',
@@ -161,7 +179,11 @@ class CajaController extends Controller
                             number_format((float)$c->total_retiros_efectivo, 2, ',', ''),
                             (int)$c->cant_ventas_total,
                             ucfirst($c->estado),
-                        ], ';');
+                        ];
+                        foreach ($puntosVentaExport as $pv) {
+                            $row[] = number_format($pvMap[(int) $pv->numero] ?? 0, 2, ',', '');
+                        }
+                        fputcsv($handle, $row, ';');
                     }
                 });
 
@@ -172,12 +194,29 @@ class CajaController extends Controller
             ]);
         }
 
+        $totalesPorPuntoVentaFiltro = \App\Models\Venta::whereIn('caja_id', (clone $query)->reorder()->select('id'))
+            ->where('estado', 'completada')
+            ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+            ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
+            ->groupBy('pv')
+            ->orderBy('pv')
+            ->get();
+
         $cajas = $query->paginate(20)->withQueryString();
 
         // Sesión de caja abierta actual de la sucursal activa
         $cajaActiva = CajaSesion::activaParaSucursal($sucursalId);
         $totalesActiva = $cajaActiva ? $cajaActiva->calcularTotales() : null;
         $totalesCajaActiva = $totalesActiva;
+        $totalesPvActiva = $cajaActiva
+            ? \App\Models\Venta::where('caja_id', $cajaActiva->id)
+                ->where('estado', 'completada')
+                ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+                ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
+                ->groupBy('pv')
+                ->orderBy('pv')
+                ->get()
+            : collect();
         $requiereCierreAnterior = $cajaActiva && !$cajaActiva->esDeHoy();
 
         return view('cajas.index', compact(
@@ -188,6 +227,8 @@ class CajaController extends Controller
             'sucursalFiltro',
             'cajaActiva',
             'totalesActiva',
+            'totalesPorPuntoVentaFiltro',
+            'totalesPvActiva',
             'totalesCajaActiva',
             'requiereCierreAnterior',
             'totalesFiltro',

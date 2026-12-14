@@ -161,6 +161,19 @@
                     </select>
                 </div>
 
+                {{-- Punto de Venta --}}
+                <div>
+                    <label for="punto_venta" class="block text-[9px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-0.5">Punto de Venta</label>
+                    <select name="punto_venta" id="punto_venta" class="w-full text-xs py-1.5 px-2 rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100">
+                        <option value="all">Todos</option>
+                        @foreach($puntosVenta ?? [] as $pv)
+                            <option value="{{ $pv->numero }}" {{ (string)request('punto_venta') === (string)$pv->numero ? 'selected' : '' }}>
+                                PV {{ str_pad($pv->numero, 5, '0', STR_PAD_LEFT) }} {{ $pv->nombre ? '- ' . $pv->nombre : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
                 {{-- Fecha Desde --}}
                 <div>
                     <label for="fecha_desde" class="block text-[9px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-0.5">Fecha Desde</label>
@@ -178,7 +191,7 @@
                     <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-2 px-3 rounded-lg transition shadow-xs">
                         Filtrar
                     </button>
-                    @if(request()->anyFilled(['search', 'sucursal', 'medio_pago', 'tipo_comprobante', 'fecha_desde', 'fecha_hasta', 'estado']))
+                    @if(request()->anyFilled(['search', 'sucursal', 'medio_pago', 'tipo_comprobante', 'punto_venta', 'fecha_desde', 'fecha_hasta', 'estado']))
                         <a href="{{ route('ventas.index') }}" title="Limpiar Filtros"
                            class="bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 font-bold text-xs py-2 px-2.5 rounded-lg transition">
                             ✕
@@ -186,6 +199,21 @@
                     @endif
                 </div>
             </form>
+
+            @if(isset($totalesPorPuntoVenta) && $totalesPorPuntoVenta->isNotEmpty())
+                <div class="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2">
+                    <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Totales por PV:</span>
+                    @foreach($totalesPorPuntoVenta as $tpv)
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+                            <span class="font-bold text-indigo-600 dark:text-indigo-400">
+                                {{ (int)$tpv->pv > 0 ? 'PV ' . str_pad($tpv->pv, 5, '0', STR_PAD_LEFT) : 'Sin PV' }}
+                            </span>
+                            <span class="text-slate-500 dark:text-slate-400">({{ $tpv->cantidad }})</span>
+                            <span class="font-bold text-slate-800 dark:text-slate-100">$ {{ number_format((float)$tpv->total, 2, ',', '.') }}</span>
+                        </span>
+                    @endforeach
+                </div>
+            @endif
         </div>
 
         {{-- Pastilla de Ordenamiento Activo (conforme a .agents/rules/table_sorting.md) --}}
