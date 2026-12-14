@@ -223,15 +223,20 @@ class CajaController extends Controller
         $cajaActiva = CajaSesion::activaParaSucursal($sucursalId);
         $totalesActiva = $cajaActiva ? $cajaActiva->calcularTotales() : null;
         $totalesCajaActiva = $totalesActiva;
-        $totalesPvActiva = $cajaActiva
-            ? \App\Models\Venta::where('caja_id', $cajaActiva->id)
-                ->where('estado', 'completada')
-                ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
-                ->groupBy('punto_venta')
-                ->orderBy('punto_venta')
-                ->get()
-            : collect();
+        $totalesPvActiva = collect();
+        try {
+            if ($cajaActiva) {
+                $totalesPvActiva = \App\Models\Venta::where('caja_id', $cajaActiva->id)
+                    ->where('estado', 'completada')
+                    ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+                    ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
+                    ->groupBy('punto_venta')
+                    ->orderBy('punto_venta')
+                    ->get();
+            }
+        } catch (\Throwable $e) {
+            $pvError = ($pvError ? $pvError . ' | ' : '') . $e->getMessage();
+        }
         $requiereCierreAnterior = $cajaActiva && !$cajaActiva->esDeHoy();
 
         return view('cajas.index', compact(
