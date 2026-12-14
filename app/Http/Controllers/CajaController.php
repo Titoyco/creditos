@@ -194,22 +194,28 @@ class CajaController extends Controller
             ]);
         }
 
-        $cajaIdsFiltro = CajaSesion::query()
-            ->when($sucursalFiltro !== 'all', fn ($q) => $q->where('id_sucursal', $sucursalId))
-            ->when($request->filled('estado') && $request->estado !== 'all', fn ($q) => $q->where('estado', $request->estado))
-            ->when($request->filled('fecha_desde'), fn ($q) => $q->whereDate('fecha_apertura', '>=', $request->fecha_desde))
-            ->when($request->filled('fecha_hasta'), fn ($q) => $q->whereDate('fecha_apertura', '<=', $request->fecha_hasta))
-            ->pluck('id');
+        $pvError = null;
+        try {
+            $cajaIdsFiltro = CajaSesion::query()
+                ->when($sucursalFiltro !== 'all', fn ($q) => $q->where('id_sucursal', $sucursalId))
+                ->when($request->filled('estado') && $request->estado !== 'all', fn ($q) => $q->where('estado', $request->estado))
+                ->when($request->filled('fecha_desde'), fn ($q) => $q->whereDate('fecha_apertura', '>=', $request->fecha_desde))
+                ->when($request->filled('fecha_hasta'), fn ($q) => $q->whereDate('fecha_apertura', '<=', $request->fecha_hasta))
+                ->pluck('id');
 
-        $totalesPorPuntoVentaFiltro = $cajaIdsFiltro->isNotEmpty()
-            ? \App\Models\Venta::whereIn('caja_id', $cajaIdsFiltro)
-                ->where('estado', 'completada')
-                ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
-                ->groupBy('punto_venta')
-                ->orderBy('punto_venta')
-                ->get()
-            : collect();
+            $totalesPorPuntoVentaFiltro = $cajaIdsFiltro->isNotEmpty()
+                ? \App\Models\Venta::whereIn('caja_id', $cajaIdsFiltro)
+                    ->where('estado', 'completada')
+                    ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+                    ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
+                    ->groupBy('punto_venta')
+                    ->orderBy('punto_venta')
+                    ->get()
+                : collect();
+        } catch (\Throwable $e) {
+            $totalesPorPuntoVentaFiltro = collect();
+            $pvError = $e->getMessage();
+        }
 
         $cajas = $query->paginate(20)->withQueryString();
 
@@ -238,6 +244,7 @@ class CajaController extends Controller
             'totalesActiva',
             'totalesPorPuntoVentaFiltro',
             'totalesPvActiva',
+            'pvError',
             'totalesCajaActiva',
             'requiereCierreAnterior',
             'totalesFiltro',

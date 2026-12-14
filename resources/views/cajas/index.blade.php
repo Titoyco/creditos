@@ -222,6 +222,9 @@
                     </div>
                 </div>
 
+                @if(!empty($pvError))
+                    <script>console.error('Error totales por PV en Cajas:', @json($pvError));</script>
+                @endif
                 @if(isset($totalesPorPuntoVentaFiltro) && $totalesPorPuntoVentaFiltro->isNotEmpty())
                     <div class="flex flex-wrap items-center gap-2 pt-1">
                         <span class="text-[10px] font-black uppercase text-slate-500">Por Punto de Venta:</span>
