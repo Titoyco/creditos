@@ -662,7 +662,7 @@ class ClienteController extends Controller
             return back()->with('error', 'El importe a reintegrar supera el saldo a favor disponible ($ ' . number_format($disponible, 2, ',', '.') . ').');
         }
 
-        DB::transaction(function () use ($cliente, $importe, $validated) {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($cliente, $importe, $validated) {
             $cliente->decrement('saldo_a_favor', $importe);
 
             $sucursalActiva = config('app.sucursal_activa') ?? Sucursal::first();
