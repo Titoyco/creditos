@@ -3977,7 +3977,7 @@ class VentaController extends Controller
                 $pagosPayload[] = [
                     'descripcion'  => $p['nombre'] ?? $p['medio_pago'] ?? 'Efectivo',
                     'monto'        => $m,
-                    'codigo_forma' => $p['codigo_forma'] ?? null,
+                    'codigo_forma' => isset($p['codigo_forma']) && $p['codigo_forma'] !== '' ? (string) $p['codigo_forma'] : null,
                     'cupon'        => $p['cupon'] ?? $venta->numero_cupon ?? null,
                 ];
                 $sumaPagos = round($sumaPagos + $m, 2);
