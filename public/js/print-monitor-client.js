@@ -379,10 +379,22 @@
         try {
             await new Promise((resolve, reject) => {
                 const timer = setTimeout(() => reject(new Error('Tiempo de espera agotado al preparar comprobante para imprimir.')), 12000);
-                iframe.onload = () => {
+                iframe.onload = async () => {
                     clearTimeout(timer);
-                    // Breve pausa de layout (ya no usa Tailwind CDN externo)
-                    setTimeout(resolve, 40);
+                    try {
+                        const iDoc = iframe.contentDocument;
+                        const iWin = iframe.contentWindow;
+                        if (iDoc && iDoc.fonts && iDoc.fonts.ready) {
+                            await Promise.race([
+                                iDoc.fonts.ready,
+                                new Promise(r => setTimeout(r, 1500))
+                            ]);
+                        }
+                        if (iWin && typeof iWin.requestAnimationFrame === 'function') {
+                            await new Promise(r => iWin.requestAnimationFrame(() => iWin.requestAnimationFrame(r)));
+                        }
+                    } catch (_) {}
+                    setTimeout(resolve, 200);
                 };
                 iframe.onerror = () => {
                     clearTimeout(timer);
