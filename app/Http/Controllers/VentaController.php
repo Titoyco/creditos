@@ -193,7 +193,21 @@ class VentaController extends Controller
         $totalFiltrado = (float) $kpisQuery->sum('total');
         $cantidadFiltrada = $kpisQuery->count();
 
-        $puntosVenta = PuntoVenta::orderBy('numero')->get();
+        $pvConfig = PuntoVenta::orderBy('numero')->get()->keyBy('numero');
+        $pvNumeros = Venta::whereNotNull('punto_venta')
+            ->distinct()
+            ->orderBy('punto_venta')
+            ->pluck('punto_venta')
+            ->merge($pvConfig->keys())
+            ->map(fn ($n) => (int) $n)
+            ->filter(fn ($n) => $n > 0)
+            ->unique()
+            ->sort()
+            ->values();
+        $puntosVenta = $pvNumeros->map(fn ($num) => (object) [
+            'numero' => $num,
+            'nombre' => $pvConfig->get($num)?->nombre,
+        ]);
         $totalesPorPuntoVenta = (clone $query)
             ->reorder()
             ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
