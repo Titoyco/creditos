@@ -147,8 +147,8 @@ class CajaController extends Controller
                     $ventasPorCajaPv = \App\Models\Venta::whereIn('caja_id', $cajaIds)
                         ->where('estado', 'completada')
                         ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                        ->selectRaw('caja_id, COALESCE(punto_venta, 0) as pv, SUM(total) as total')
-                        ->groupBy('caja_id', 'pv')
+                        ->selectRaw('caja_id, punto_venta as pv, SUM(total) as total')
+                        ->groupBy('caja_id', 'punto_venta')
                         ->get()
                         ->groupBy('caja_id');
 
@@ -205,9 +205,9 @@ class CajaController extends Controller
             ? \App\Models\Venta::whereIn('caja_id', $cajaIdsFiltro)
                 ->where('estado', 'completada')
                 ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
-                ->groupBy('pv')
-                ->orderBy('pv')
+                ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
+                ->groupBy('punto_venta')
+                ->orderBy('punto_venta')
                 ->get()
             : collect();
 
@@ -221,9 +221,9 @@ class CajaController extends Controller
             ? \App\Models\Venta::where('caja_id', $cajaActiva->id)
                 ->where('estado', 'completada')
                 ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
-                ->groupBy('pv')
-                ->orderBy('pv')
+                ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
+                ->groupBy('punto_venta')
+                ->orderBy('punto_venta')
                 ->get()
             : collect();
         $requiereCierreAnterior = $cajaActiva && !$cajaActiva->esDeHoy();

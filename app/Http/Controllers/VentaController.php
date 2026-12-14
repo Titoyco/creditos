@@ -196,9 +196,9 @@ class VentaController extends Controller
         $puntosVenta = PuntoVenta::orderBy('numero')->get();
         $totalesPorPuntoVenta = (clone $query)
             ->reorder()
-            ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
-            ->groupBy('pv')
-            ->orderBy('pv')
+            ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
+            ->groupBy('punto_venta')
+            ->orderBy('punto_venta')
             ->get();
 
         // Totales globales de la sucursal activa (excluye anuladas, presupuestos, remitos y notas de crédito)
