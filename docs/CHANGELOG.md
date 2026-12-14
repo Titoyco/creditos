@@ -4,6 +4,22 @@ Todos los cambios relevantes del sistema se documentan cronológicamente en este
 
 ---
 
+## [5.2.3] — 2026-12-14
+
+### Agregado
+- **Comprobantes (`/ventas`):**
+  - Nuevo filtro por **Punto de Venta** (`punto_venta`) combinando los puntos de venta configurados y todos los existentes en `ventas`.
+  - Bloque resumen con **totales por Punto de Venta** (cantidad de comprobantes y monto total) según los filtros activos (`VentaController::index`, `resources/views/ventas/index.blade.php`).
+- **Cajas (`/cajas`):**
+  - Totales discriminados por **Punto de Venta** en la caja activa y en el panel de Totales Consolidados.
+  - **Subfilas por Punto de Venta** debajo de cada fila de caja con cantidad de tickets, total general y desglose por medio de pago (`CajaController::index`, `resources/views/cajas/index.blade.php`).
+  - **Exportación Excel/CSV (`cajas_turnos_*.csv`):** agregada una columna por cada Punto de Venta existente con su total facturado por turno.
+
+### Corregido
+- **Monitor de Impresión (`LaMarina-PrintMonitor.exe`):** recompilado con Go `1.20.14` (`386`, `SubsystemVersion 6.1`) para compatibilidad con Windows 7 (32 y 64 bits).
+- **Auto-impresión silenciosa (`public/js/print-monitor-client.js`):** `imprimirDesdeUrl` ahora espera `document.fonts.ready` y dos ciclos de `requestAnimationFrame` antes de capturar el HTML del iframe oculto, evitando hojas en blanco.
+- **Reintento Hasar 2G (`VentaController.php`):** casteado `codigo_forma` a `string` en el payload JSON enviado al Monitor para evitar el error `cannot unmarshal number into Go struct field PagoFactura.pagos.codigo_forma of type string`.
+
 ## [5.2.2] — 2026-12-12
 
 ### Agregado
