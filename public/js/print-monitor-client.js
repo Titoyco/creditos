@@ -374,7 +374,7 @@
 
         const iframe = document.createElement('iframe');
         iframe.setAttribute('aria-hidden', 'true');
-        iframe.style.cssText = 'position:fixed;left:-9999px;top:0;width:920px;height:1280px;visibility:hidden;pointer-events:none;border:0;';
+        iframe.style.cssText = 'position:fixed;left:-9999px;top:0;width:920px;height:1280px;opacity:0;pointer-events:none;border:0;';
 
         try {
             await new Promise((resolve, reject) => {
