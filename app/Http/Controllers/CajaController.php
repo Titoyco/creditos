@@ -108,7 +108,21 @@ class CajaController extends Controller
         if ($request->get('export') === 'excel' || $request->get('export') === 'csv') {
             $exportQuery = clone $query;
             $filename = 'cajas_turnos_' . date('Ymd_His') . '.csv';
-            $puntosVentaExport = \App\Models\PuntoVenta::orderBy('numero')->get();
+            $pvConfigExport = \App\Models\PuntoVenta::orderBy('numero')->get()->keyBy('numero');
+            $pvNumsExport = \App\Models\Venta::whereNotNull('punto_venta')
+                ->distinct()
+                ->orderBy('punto_venta')
+                ->pluck('punto_venta')
+                ->merge($pvConfigExport->keys())
+                ->map(fn ($n) => (int) $n)
+                ->filter(fn ($n) => $n > 0)
+                ->unique()
+                ->sort()
+                ->values();
+            $puntosVentaExport = $pvNumsExport->map(fn ($num) => (object) [
+                'numero' => $num,
+                'nombre' => $pvConfigExport->get($num)?->nombre,
+            ]);
 
             return response()->streamDownload(function () use ($exportQuery, $puntosVentaExport) {
                 $handle = fopen('php://output', 'w');
