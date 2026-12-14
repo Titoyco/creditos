@@ -642,6 +642,44 @@ class ClienteController extends Controller
      * varias tarjetas, o Saldo a Favor + Crédito Personal), emite un Recibo oficial imprimible
      * y registra el ingreso en la Caja activa por la porción en efectivo.
      */
+    /**
+     * Reintegrar dinero de Saldo a Favor al cliente y registrar egreso en caja si corresponde.
+     */
+    public function reintegrarSaldoFavor(Request $request, Cliente $cliente)
+    {
+        $validated = $request->validate([
+            'importe'       => 'required|numeric|min:0.01',
+            'medio_pago'    => 'required|string|max:50',
+            'observaciones' => 'nullable|string|max:255',
+        ]);
+
+        $importe = round((float) $validated['importe'], 2);
+        $disponible = round((float) ($cliente->saldo_a_favor ?? 0), 2);
+
+        if ($importe > $disponible + 0.001) {
+            return back()->with('error', 'El importe a reintegrar supera el saldo a favor disponible ($ ' . number_format($disponible, 2, ',', '.') . ').');
+        }
+
+        DB::transaction(function () use ($cliente, $importe, $validated) {
+            $cliente->decrement('saldo_a_favor', $importe);
+
+            $sucursalActiva = config('app.sucursal_activa') ?? Sucursal::first();
+            $cajaActiva = $sucursalActiva ? CajaSesion::activaParaSucursal($sucursalActiva->id) : null;
+            if ($cajaActiva && $validated['medio_pago'] === 'efectivo') {
+                CajaMovimiento::create([
+                    'id_caja_sesion' => $cajaActiva->id,
+                    'id_usuario'     => auth()->id(),
+                    'tipo'           => 'retiro',
+                    'monto'          => $importe,
+                    'motivo'         => 'Reintegro Saldo a Favor - ' . $cliente->nombre . (!empty($validated['observaciones']) ? ' (' . $validated['observaciones'] . ')' : ''),
+                    'comprobante'    => 'REINT-' . $cliente->id . '-' . date('His'),
+                ]);
+            }
+        });
+
+        return back()->with('success', 'Se reintegraron $ ' . number_format($importe, 2, ',', '.') . ' del Saldo a Favor de ' . $cliente->nombre . '.');
+    }
+
     public function cobrarCuentaCorriente(Request $request, Cliente $cliente)
     {
         // Normalizar entrada: soporta múltiples medios (`pagos[]`) o el formato simple (`importe` + `medio_pago`)

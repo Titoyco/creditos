@@ -211,6 +211,56 @@
                         class="bg-violet-600 hover:bg-violet-700 text-white font-black text-[11px] py-1.5 px-3.5 rounded-lg uppercase shadow-sm transition cursor-pointer">
                     💵 Cobrar / Entrega Cta. Cte.
                 </button>
+                @if($saldoFavorCli > 0)
+                    <div x-data="{ modalReintegro: false }" class="inline-block">
+                        <button type="button" @click="modalReintegro = true"
+                                class="bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] py-1.5 px-3 rounded-lg uppercase shadow-sm transition cursor-pointer">
+                            💸 Reintegrar Saldo
+                        </button>
+                        <div x-show="modalReintegro" x-cloak
+                             class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+                            <div @click.away="modalReintegro = false"
+                                 class="bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-md p-5">
+                                <h3 class="text-sm font-black uppercase text-slate-800 dark:text-white mb-1">💸 Reintegrar Saldo a Favor</h3>
+                                <p class="text-xs text-slate-500 mb-4">
+                                    Disponible: <strong class="text-emerald-700 font-mono">$ {{ number_format($saldoFavorCli, 2, ',', '.') }}</strong>
+                                </p>
+                                <form action="{{ route('clientes.saldo-favor.reintegrar', $cliente->id) }}" method="POST" class="space-y-3"
+                                      onsubmit="return confirm('¿Confirmás el reintegro de dinero al cliente? Esto descontará su Saldo a Favor.');">
+                                    @csrf
+                                    <div>
+                                        <label class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">Importe a Reintegrar</label>
+                                        <input type="number" step="0.01" min="0.01" max="{{ number_format($saldoFavorCli, 2, '.', '') }}"
+                                               name="importe" value="{{ number_format($saldoFavorCli, 2, '.', '') }}" required
+                                               class="w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm font-mono font-bold">
+                                    </div>
+                                    <div>
+                                        <label class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">Medio de Reintegro</label>
+                                        <select name="medio_pago" required class="w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm">
+                                            <option value="efectivo">💵 Efectivo (registra retiro en caja)</option>
+                                            <option value="transferencia">📱 Transferencia Bancaria</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">Observaciones / Motivo</label>
+                                        <input type="text" name="observaciones" placeholder="Ej: Devolución por error de facturación"
+                                               class="w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm">
+                                    </div>
+                                    <div class="flex justify-end gap-2 pt-2">
+                                        <button type="button" @click="modalReintegro = false"
+                                                class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                            Cancelar
+                                        </button>
+                                        <button type="submit"
+                                                class="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase">
+                                            Confirmar Reintegro
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                @endif
                 <a href="{{ route('ventas.create', ['id_cliente' => $cliente->id, 'medio_pago' => 'cuenta_corriente']) }}" target="_top"
                    class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] py-1.5 px-3 rounded-lg uppercase shadow-sm transition">
                     🛒 Nueva Venta Cta. Cte.

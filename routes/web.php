@@ -61,6 +61,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{cliente}', [ClienteController::class, 'destroy'])->name('clientes.destroy');
         Route::post('/{cliente}/novedades', [ClienteController::class, 'storeNovedad'])->name('clientes.novedades.store');
         Route::post('/{cliente}/ctacte/cobrar', [ClienteController::class, 'cobrarCuentaCorriente'])->name('clientes.ctacte.cobrar');
+        Route::post('/{cliente}/saldo-favor/reintegrar', [ClienteController::class, 'reintegrarSaldoFavor'])->name('clientes.saldo-favor.reintegrar');
         Route::post('/{cliente}/consultar-bcra', [ClienteController::class, 'consultarBcra'])->name('clientes.consultar-bcra');
         // ❌ DESHABILITADAS: ClienteController no implementa creditos() ni movimientos() (HTTP 500).
         // Reemplazadas funcionalmente por 'clientes.show' y 'clientes.estado-cuenta'.
