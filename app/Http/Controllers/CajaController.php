@@ -144,13 +144,13 @@ class CajaController extends Controller
 
                 $exportQuery->chunk(500, function ($chunk) use ($handle, $puntosVentaExport) {
                     $cajaIds = $chunk->pluck('id')->all();
-                    $ventasPorCajaPv = \App\Models\Venta::whereIn('caja_id', $cajaIds)
+                    $ventasPorCajaPv = \App\Models\Venta::whereIn('id_caja_sesion', $cajaIds)
                         ->where('estado', 'completada')
                         ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-                        ->selectRaw('caja_id, punto_venta as pv, SUM(total) as total')
-                        ->groupBy('caja_id', 'punto_venta')
+                        ->selectRaw('id_caja_sesion, punto_venta as pv, SUM(total) as total')
+                        ->groupBy('id_caja_sesion', 'punto_venta')
                         ->get()
-                        ->groupBy('caja_id');
+                        ->groupBy('id_caja_sesion');
 
                     foreach ($chunk as $c) {
                         $pvMap = [];
@@ -204,7 +204,7 @@ class CajaController extends Controller
                 ->pluck('id');
 
             $totalesPorPuntoVentaFiltro = $cajaIdsFiltro->isNotEmpty()
-                ? \App\Models\Venta::whereIn('caja_id', $cajaIdsFiltro)
+                ? \App\Models\Venta::whereIn('id_caja_sesion', $cajaIdsFiltro)
                     ->where('estado', 'completada')
                     ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
                     ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
@@ -226,7 +226,7 @@ class CajaController extends Controller
         $totalesPvActiva = collect();
         try {
             if ($cajaActiva) {
-                $totalesPvActiva = \App\Models\Venta::where('caja_id', $cajaActiva->id)
+                $totalesPvActiva = \App\Models\Venta::where('id_caja_sesion', $cajaActiva->id)
                     ->where('estado', 'completada')
                     ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
                     ->selectRaw('punto_venta as pv, COUNT(*) as cantidad, SUM(total) as total')
