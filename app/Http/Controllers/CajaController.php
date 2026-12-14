@@ -194,7 +194,7 @@ class CajaController extends Controller
             ]);
         }
 
-        $totalesPorPuntoVentaFiltro = \App\Models\Venta::whereIn('caja_id', (clone $query)->reorder()->select('id'))
+        $totalesPorPuntoVentaFiltro = \App\Models\Venta::whereIn('caja_id', (clone $totalesQuery)->select('id'))
             ->where('estado', 'completada')
             ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
             ->selectRaw('COALESCE(punto_venta, 0) as pv, COUNT(*) as cantidad, SUM(total) as total')
