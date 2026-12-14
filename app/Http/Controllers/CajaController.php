@@ -219,6 +219,34 @@ class CajaController extends Controller
 
         $cajas = $query->paginate(20)->withQueryString();
 
+        $subfilasPvPorCaja = collect();
+        try {
+            $pageCajaIds = $cajas->pluck('id')->all();
+            if (!empty($pageCajaIds)) {
+                $subfilasPvPorCaja = \App\Models\Venta::whereIn('id_caja_sesion', $pageCajaIds)
+                    ->where('estado', 'completada')
+                    ->whereNotIn('tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+                    ->selectRaw("
+                        id_caja_sesion,
+                        punto_venta as pv,
+                        COUNT(*) as cantidad,
+                        SUM(total) as total_general,
+                        SUM(CASE WHEN medio_pago IN ('efectivo', 'contado') THEN total ELSE 0 END) as total_efectivo,
+                        SUM(CASE WHEN medio_pago IN ('tarjeta_debito', 'debito') THEN total ELSE 0 END) as total_debito,
+                        SUM(CASE WHEN medio_pago IN ('tarjeta_credito', 'credito') THEN total ELSE 0 END) as total_credito,
+                        SUM(CASE WHEN medio_pago = 'credito_personal' THEN total ELSE 0 END) as total_credito_personal,
+                        SUM(CASE WHEN medio_pago IN ('transferencia', 'mercado_pago') THEN total ELSE 0 END) as total_transferencia,
+                        SUM(CASE WHEN medio_pago NOT IN ('efectivo', 'contado', 'tarjeta_debito', 'debito', 'tarjeta_credito', 'credito', 'credito_personal', 'transferencia', 'mercado_pago') OR medio_pago IS NULL THEN total ELSE 0 END) as total_otros
+                    ")
+                    ->groupBy('id_caja_sesion', 'punto_venta')
+                    ->orderBy('punto_venta')
+                    ->get()
+                    ->groupBy('id_caja_sesion');
+            }
+        } catch (\Throwable $e) {
+            $pvError = ($pvError ? $pvError . ' | ' : '') . $e->getMessage();
+        }
+
         // Sesión de caja abierta actual de la sucursal activa
         $cajaActiva = CajaSesion::activaParaSucursal($sucursalId);
         $totalesActiva = $cajaActiva ? $cajaActiva->calcularTotales() : null;
@@ -249,6 +277,7 @@ class CajaController extends Controller
             'totalesActiva',
             'totalesPorPuntoVentaFiltro',
             'totalesPvActiva',
+            'subfilasPvPorCaja',
             'pvError',
             'totalesCajaActiva',
             'requiereCierreAnterior',

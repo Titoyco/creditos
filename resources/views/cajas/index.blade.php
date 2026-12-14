@@ -519,6 +519,54 @@
                                     </div>
                                 </td>
                             </tr>
+                            @foreach(($subfilasPvPorCaja[$caja->id] ?? collect()) as $spv)
+                                <tr class="bg-slate-50/70 dark:bg-slate-900/40 text-[11px]">
+                                    <td colspan="6" class="py-1.5 px-3 pl-8 text-slate-600 dark:text-slate-400 font-semibold">
+                                        ↳ {{ (int)$spv->pv > 0 ? 'PV ' . str_pad($spv->pv, 5, '0', STR_PAD_LEFT) : 'Sin PV' }}
+                                    </td>
+                                    <td class="py-1.5 px-3">
+                                        <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                                            @if(($spv->total_efectivo ?? 0) > 0)
+                                                <span class="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded">
+                                                    💵 ${{ number_format($spv->total_efectivo, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                            @if(($spv->total_debito ?? 0) > 0)
+                                                <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800 px-1.5 py-0.5 rounded">
+                                                    💳 Déb: ${{ number_format($spv->total_debito, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                            @if(($spv->total_credito ?? 0) > 0)
+                                                <span class="bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-1.5 py-0.5 rounded">
+                                                    💳 Créd: ${{ number_format($spv->total_credito, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                            @if(($spv->total_credito_personal ?? 0) > 0)
+                                                <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded">
+                                                    📄 Créd. Pers.: ${{ number_format($spv->total_credito_personal, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                            @if(($spv->total_transferencia ?? 0) > 0)
+                                                <span class="bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 px-1.5 py-0.5 rounded">
+                                                    📱 Transf: ${{ number_format($spv->total_transferencia, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                            @if(($spv->total_otros ?? 0) > 0)
+                                                <span class="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 px-1.5 py-0.5 rounded">
+                                                    📦 Otros: ${{ number_format($spv->total_otros, 0, ',', '.') }}
+                                                </span>
+                                            @endif
+                                        </div>
+                                    </td>
+                                    <td class="py-1.5 px-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
+                                        ${{ number_format((float)$spv->total_general, 2, ',', '.') }}
+                                        <div class="text-[10px] text-slate-500 font-normal">
+                                            {{ $spv->cantidad }} tickets
+                                        </div>
+                                    </td>
+                                    <td colspan="2"></td>
+                                </tr>
+                            @endforeach
                         @empty
                             <tr>
                                 <td colspan="11" class="py-8 text-center text-slate-500">
