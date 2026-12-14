@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Cliente;
 use App\Models\Sucursal;
+use App\Models\CajaSesion;
+use App\Models\CajaMovimiento;
 use App\Models\Localidad;
 use App\Models\Provincia;
 use App\Models\EstadoBanco;
