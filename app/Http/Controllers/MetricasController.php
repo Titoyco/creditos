@@ -622,14 +622,14 @@ class MetricasController extends Controller
         $q->whereRaw("{$exprFiltro} = ?", [$filtroVal]);
 
         $exprDesglose = match ($desglosePor) {
-            'articulo'         => "COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
+            'articulo'         => "COALESCE(NULLIF(TRIM(p.descripcion), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
             'fabricante'       => "COALESCE(NULLIF(TRIM(f.nombre), ''), '(*) SIN MARCA')",
             'subcategoria'     => "COALESCE(NULLIF(TRIM(subc.nombre), ''), '(*) SIN SUBCATEGORÍA')",
             'categoria'        => "COALESCE(NULLIF(TRIM(c.nombre), ''), '(*) NINGUNO')",
             'sucursal'         => "COALESCE(NULLIF(TRIM(s.nombre), ''), 'Sin Sucursal')",
             'medio_pago'       => "COALESCE(NULLIF(TRIM(v.medio_pago), ''), 'otros')",
             'tipo_comprobante' => "COALESCE(NULLIF(TRIM(v.tipo_comprobante), ''), 'OTRO')",
-            default            => "COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
+            default            => "COALESCE(NULLIF(TRIM(p.descripcion), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
         };
 
         $filas = $q->selectRaw("

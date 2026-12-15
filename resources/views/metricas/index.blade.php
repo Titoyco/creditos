@@ -724,15 +724,15 @@
             <div class="overflow-y-auto flex-1 p-4">
                 <table class="w-full text-xs">
                     <thead>
-                        <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500">
+                        <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500 select-none">
                             <th class="py-2 px-2 text-left">#</th>
-                            <th class="py-2 px-2 text-left">Detalle</th>
-                            <th class="py-2 px-2 text-right">Cant.</th>
-                            <th class="py-2 px-2 text-center">% Cant.</th>
-                            <th class="py-2 px-2 text-right">Total</th>
-                            <th class="py-2 px-2 text-center">% Total</th>
-                            <th class="py-2 px-2 text-right">Prom.</th>
-                            <th class="py-2 px-2 text-center">Tickets</th>
+                            <th class="py-2 px-2 text-left cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('etiqueta')">Detalle ⇅</th>
+                            <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('cantidad')">Cant. ⇅</th>
+                            <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('pct_cantidad')">% Cant. ⇅</th>
+                            <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('total')">Total ⇅</th>
+                            <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('pct_total')">% Total ⇅</th>
+                            <th class="py-2 px-2 text-right cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('promedio')">Prom. ⇅</th>
+                            <th class="py-2 px-2 text-center cursor-pointer hover:text-indigo-600" onclick="ordenarDesglose('tickets')">Tickets ⇅</th>
                         </tr>
                     </thead>
                     <tbody id="desgloseBody" class="divide-y divide-slate-100 dark:divide-slate-700/60"></tbody>
@@ -743,6 +743,9 @@
 
     <script>
     let _desgloseValor = '';
+    let _desgloseFilas = [];
+    let _desgloseSortCol = 'total';
+    let _desgloseSortDir = 'desc';
     function abrirDesgloseModal(valor) {
         _desgloseValor = valor;
         document.getElementById('desgloseTitulo').textContent = valor;
@@ -784,22 +787,45 @@
             const fmt = n => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             document.getElementById('desgloseSubtitulo').textContent =
                 `${(j.filas || []).length} filas | Total: ${j.total_cantidad} u. | $ ${fmt(j.total_importe)}`;
-
-            tb.innerHTML = (j.filas || []).map((f, i) => `
-                <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td class="py-2 px-2 font-mono text-slate-400">${i + 1}</td>
-                    <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-100">${f.etiqueta}</td>
-                    <td class="py-2 px-2 text-right font-mono">${f.cantidad}</td>
-                    <td class="py-2 px-2 text-center font-mono text-indigo-600">${f.pct_cantidad}%</td>
-                    <td class="py-2 px-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">$ ${fmt(f.total)}</td>
-                    <td class="py-2 px-2 text-center font-mono text-emerald-600">${f.pct_total}%</td>
-                    <td class="py-2 px-2 text-right font-mono">$ ${fmt(f.promedio)}</td>
-                    <td class="py-2 px-2 text-center font-mono">${f.tickets}</td>
-                </tr>
-            `).join('') || '<tr><td colspan="8" class="py-6 text-center text-slate-400">Sin datos para este desglose.</td></tr>';
+            _desgloseFilas = j.filas || [];
+            _desgloseSortCol = 'total';
+            _desgloseSortDir = 'desc';
+            renderDesgloseTabla();
         } catch (err) {
             tb.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-rose-500">Error de red o formato: ${err.message}</td></tr>`;
         }
+    }
+    function ordenarDesglose(col) {
+        if (_desgloseSortCol === col) {
+            _desgloseSortDir = _desgloseSortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+            _desgloseSortCol = col;
+            _desgloseSortDir = col === 'etiqueta' ? 'asc' : 'desc';
+        }
+        renderDesgloseTabla();
+    }
+    function renderDesgloseTabla() {
+        const tb = document.getElementById('desgloseBody');
+        const fmt = n => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const sorted = [..._desgloseFilas].sort((a, b) => {
+            const va = a[_desgloseSortCol], vb = b[_desgloseSortCol];
+            if (typeof va === 'string') {
+                return _desgloseSortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+            }
+            return _desgloseSortDir === 'asc' ? (va - vb) : (vb - va);
+        });
+        tb.innerHTML = sorted.map((f, i) => `
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                <td class="py-2 px-2 font-mono text-slate-400">${i + 1}</td>
+                <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-100">${f.etiqueta}</td>
+                <td class="py-2 px-2 text-right font-mono">${f.cantidad}</td>
+                <td class="py-2 px-2 text-center font-mono text-indigo-600">${f.pct_cantidad}%</td>
+                <td class="py-2 px-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">$ ${fmt(f.total)}</td>
+                <td class="py-2 px-2 text-center font-mono text-emerald-600">${f.pct_total}%</td>
+                <td class="py-2 px-2 text-right font-mono">$ ${fmt(f.promedio)}</td>
+                <td class="py-2 px-2 text-center font-mono">${f.tickets}</td>
+            </tr>
+        `).join('') || '<tr><td colspan="8" class="py-6 text-center text-slate-400">Sin datos para este desglose.</td></tr>';
     }
     </script>
 </x-app-layout>
