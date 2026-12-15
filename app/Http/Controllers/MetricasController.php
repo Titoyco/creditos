@@ -594,7 +594,7 @@ class MetricasController extends Controller
         $filtroVal  = (string) $request->input('filtro_valor', '');
         $desglosePor = $request->input('desglose_por', 'articulo');
 
-        $q = DB::table('ventas_items as vi')
+        $q = DB::table('venta_items as vi')
             ->join('ventas as v', 'vi.id_venta', '=', 'v.id')
             ->leftJoin('productos as p', 'vi.id_producto', '=', 'p.id')
             ->leftJoin('productos_categorias as c', 'p.categoria_id', '=', 'c.id')
