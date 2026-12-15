@@ -346,4 +346,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/metricas/exportar', [\App\Http\Controllers\MetricasController::class, 'index'])->name('metricas.exportar');
 });
 
+// --- API CONTINGENCIA OFFLINE (BUFFER LOCAL) ---
+Route::prefix('api/contingencia')->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class])->group(function () {
+    Route::get('/catalogo', [\App\Http\Controllers\ContingenciaController::class, 'catalogo'])->name('api.contingencia.catalogo');
+    Route::post('/sincronizar-venta', [\App\Http\Controllers\ContingenciaController::class, 'sincronizarVenta'])->name('api.contingencia.sincronizar-venta');
+});
+
 require __DIR__.'/auth.php';

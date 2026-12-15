@@ -830,9 +830,10 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	// Interfaz Gráfica del Monitor
+	// Interfaz Gráfica del Monitor y Contingencia Offline
 	mux.HandleFunc("/", handleMonitorUI)
 	mux.HandleFunc("/monitor", handleMonitorUI)
+	mux.HandleFunc("/contingencia", handleContingenciaUI)
 
 	// Endpoints Legacy Hasar 2G (100% retrocompatibles)
 	mux.HandleFunc("/status", middlewareCORS(handleStatus))
@@ -858,6 +859,13 @@ func main() {
 	mux.HandleFunc("/api/logs", middlewareCORS(handleLogs))
 	mux.HandleFunc("/api/logs/stream", middlewareCORS(handleLogsStream))
 	mux.HandleFunc("/api/logs/clear", middlewareCORS(handleLogsClear))
+
+	// Contingencia Offline (Buffer local + Sync)
+	mux.HandleFunc("/api/contingencia/catalogo", middlewareCORS(handleContingenciaCatalogo))
+	mux.HandleFunc("/api/contingencia/ventas", middlewareCORS(handleContingenciaVentas))
+	mux.HandleFunc("/api/contingencia/venta", middlewareCORS(handleContingenciaGuardarVenta))
+	mux.HandleFunc("/api/contingencia/sincronizar", middlewareCORS(handleContingenciaSincronizar))
+	iniciarSyncContingencia()
 
 	addrHTTP := fmt.Sprintf("127.0.0.1:%d", cfg.PuertoLocal)
 	addrHTTPS := fmt.Sprintf("127.0.0.1:%d", cfg.PuertoLocalHTTPS)

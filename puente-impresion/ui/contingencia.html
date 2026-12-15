@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>La Marina — POS Contingencia Offline</title>
+    <style>
+        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { margin: 0; background: #0f172a; color: #e2e8f0; padding: 16px; }
+        .wrap { max-width: 1200px; margin: 0 auto; }
+        .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; background: #1e293b; padding: 14px 18px; border-radius: 12px; border: 1px solid #334155; margin-bottom: 14px; }
+        .title { font-size: 18px; font-weight: 800; color: #f8fafc; }
+        .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .btn { border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 700; font-size: 13px; cursor: pointer; }
+        .btn-primary { background: #2563eb; color: #fff; }
+        .btn-success { background: #16a34a; color: #fff; }
+        .btn-warn { background: #d97706; color: #fff; }
+        .btn-danger { background: #dc2626; color: #fff; padding: 4px 8px; font-size: 11px; }
+        .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+        .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+        .card h3 { margin: 0 0 10px 0; font-size: 14px; text-transform: uppercase; color: #94a3b8; letter-spacing: .04em; }
+        input, select { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 13px; }
+        .row { display: flex; gap: 8px; margin-bottom: 10px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 8px 6px; border-bottom: 1px solid #334155; text-align: left; }
+        th { color: #94a3b8; font-size: 11px; text-transform: uppercase; }
+        .right { text-align: right; }
+        .results { max-height: 180px; overflow-y: auto; border: 1px solid #334155; border-radius: 8px; margin-bottom: 10px; background: #0f172a; }
+        .res-item { padding: 8px 10px; border-bottom: 1px solid #1e293b; cursor: pointer; display: flex; justify-content: space-between; font-size: 13px; }
+        .res-item:hover { background: #1e293b; }
+        .total-box { font-size: 26px; font-weight: 900; color: #4ade80; text-align: right; margin: 10px 0; }
+        .badge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+        .b-pend { background: #78350f; color: #fde68a; }
+        .b-ok { background: #14532d; color: #bbf7d0; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="top">
+        <div>
+            <div class="title">🛡️ LA MARINA — POS CONTINGENCIA OFFLINE</div>
+            <div class="sub" id="estadoCat">Cargando catálogo local...</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+            <a href="/monitor" class="btn" style="background:#334155;color:#fff;text-decoration:none;">🖨️ Monitor</a>
+            <button class="btn btn-primary" onclick="sincronizarAhora()">🔄 Sincronizar Ahora</button>
+        </div>
+    </div>
+
+    <div class="grid">
+        <div class="card">
+            <h3>1. Artículos (Lector de Barras o Manual)</h3>
+            <div class="row">
+                <input type="text" id="buscadorProd" placeholder="Escaneá código de barras o buscá por nombre/código..." autofocus>
+                <button class="btn btn-warn" style="white-space:nowrap;" onclick="agregarManual()">+ Manual</button>
+            </div>
+            <div class="results" id="listaProds" style="display:none;"></div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>Artículo</th>
+                        <th class="right">Cant.</th>
+                        <th class="right">P. Unit.</th>
+                        <th class="right">Subtotal</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="carritoBody"></tbody>
+            </table>
+            <div class="total-box" id="totalTxt">$ 0,00</div>
+        </div>
+
+        <div class="card">
+            <h3>2. Cliente y Pago</h3>
+            <div style="margin-bottom:10px;">
+                <input type="text" id="buscadorCli" placeholder="Buscar cliente por nombre o DNI...">
+            </div>
+            <div class="results" id="listaClis" style="display:none;"></div>
+            <div style="margin-bottom:12px; padding:8px 10px; background:#0f172a; border-radius:8px; font-size:13px;">
+                Cliente: <strong id="cliSelTxt">CONSUMIDOR FINAL</strong>
+                <button onclick="limpiarCliente()" style="float:right;background:none;border:0;color:#94a3b8;cursor:pointer;">✕</button>
+            </div>
+
+            <div class="row">
+                <select id="medioPago" onchange="toggleCuotas()">
+                    <option value="efectivo">💵 Efectivo</option>
+                    <option value="tarjeta_debito">💳 Tarjeta Débito</option>
+                    <option value="tarjeta_credito">💳 Tarjeta Crédito</option>
+                    <option value="transferencia">📱 Transferencia</option>
+                    <option value="credito_personal">📄 Crédito Personal (Pagaré)</option>
+                </select>
+                <select id="cuotasSel" style="display:none; max-width:130px;">
+                    <option value="1">1 cuota</option>
+                    <option value="2">2 cuotas</option>
+                    <option value="3">3 cuotas</option>
+                    <option value="6">6 cuotas</option>
+                    <option value="9">9 cuotas</option>
+                    <option value="12">12 cuotas</option>
+                </select>
+            </div>
+
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0;cursor:pointer;">
+                <input type="checkbox" id="chkHasar" checked style="width:auto;"> Emitir ticket en Impresora Fiscal Hasar 2G
+            </label>
+
+            <button class="btn btn-success" style="width:100%; padding:12px; font-size:15px;" id="btnConfirmar" onclick="confirmarVenta()">
+                ✅ FACTURAR Y GUARDAR VENTA
+            </button>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+        <h3>3. Ventas Registradas en Buffer Local</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Comprobante</th>
+                    <th>Cliente</th>
+                    <th>Medio</th>
+                    <th class="right">Total</th>
+                    <th>Estado Sync</th>
+                </tr>
+            </thead>
+            <tbody id="ventasBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+let CATALOGO = { productos: [], clientes: [], sucursal_id: 1, sucursal_nombre: 'Ushuaia - San Martín' };
+let CARRITO = [];
+let CLIENTE_SEL = null;
+
+function fmt(n) { return Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+async function cargarTodo() {
+    const rCat = await fetch('/api/contingencia/catalogo');
+    const jCat = await rCat.json();
+    if (jCat.ok) {
+        CATALOGO = jCat;
+        document.getElementById('estadoCat').textContent =
+            `${jCat.sucursal_nombre} | ${(jCat.productos || []).length} artículos | ${(jCat.clientes || []).length} clientes | Última sync: ${jCat.sincronizado_at || 'Nunca'}`;
+    }
+    await cargarVentas();
+}
+
+async function cargarVentas() {
+    const r = await fetch('/api/contingencia/ventas');
+    const j = await r.json();
+    const tb = document.getElementById('ventasBody');
+    tb.innerHTML = (j.ventas || []).map(v => `
+        <tr>
+            <td>${v.fecha}</td>
+            <td><strong>${v.comprobante || '-'}</strong></td>
+            <td>${v.cliente_nombre}</td>
+            <td>${(v.pagos && v.pagos[0]) ? v.pagos[0].medio_pago : '-'}</td>
+            <td class="right">$ ${fmt(v.total)}</td>
+            <td>
+                <span class="badge ${v.estado_sync === 'sincronizada' ? 'b-ok' : 'b-pend'}">
+                    ${v.estado_sync === 'sincronizada' ? 'Sincronizada #' + (v.venta_id_nube || '') : 'Pendiente'}
+                </span>
+            </td>
+        </tr>
+    `).join('') || '<tr><td colspan="6" style="color:#64748b;text-align:center;">Sin ventas offline registradas</td></tr>';
+}
+
+document.getElementById('buscadorProd').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        const q = e.target.value.trim().toLowerCase();
+        if (!q) return;
+        const exact = (CATALOGO.productos || []).find(p => (p.codigo_barras || '').toLowerCase() === q || (p.codigo || '').toLowerCase() === q);
+        if (exact) {
+            agregarProducto(exact);
+            e.target.value = '';
+            document.getElementById('listaProds').style.display = 'none';
+        }
+    }
+});
+
+document.getElementById('buscadorProd').addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    const box = document.getElementById('listaProds');
+    if (q.length < 2) { box.style.display = 'none'; return; }
+    const hits = (CATALOGO.productos || []).filter(p =>
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.codigo || '').toLowerCase().includes(q) ||
+        (p.codigo_barras || '').toLowerCase().includes(q)
+    ).slice(0, 20);
+    if (!hits.length) { box.style.display = 'none'; return; }
+    box.innerHTML = hits.map((p, idx) => `
+        <div class="res-item" onclick='seleccionarProd(${JSON.stringify(p).replace(/'/g, "&#39;")})'>
+            <span>${p.nombre} <small style="color:#94a3b8;">(${p.codigo || p.codigo_barras || '-'}) | Stock: ${p.stock}</small></span>
+            <strong>$ ${fmt(p.precio_venta)}</strong>
+        </div>
+    `).join('');
+    box.style.display = 'block';
+});
+
+function seleccionarProd(p) {
+    agregarProducto(p);
+    document.getElementById('buscadorProd').value = '';
+    document.getElementById('listaProds').style.display = 'none';
+    document.getElementById('buscadorProd').focus();
+}
+
+function agregarProducto(p) {
+    const ex = CARRITO.find(i => i.id_producto === p.id && p.id > 0);
+    if (ex) { ex.cantidad += 1; }
+    else {
+        CARRITO.push({
+            id_producto: p.id || 0,
+            codigo: p.codigo || '',
+            descripcion: p.nombre,
+            cantidad: 1,
+            precio_unitario: Number(p.precio_venta || 0)
+        });
+    }
+    renderCarrito();
+}
+
+function agregarManual() {
+    const desc = prompt('Descripción del artículo:');
+    if (!desc) return;
+    const precio = parseFloat(prompt('Precio unitario:') || '0');
+    if (!(precio > 0)) return;
+    CARRITO.push({ id_producto: 0, codigo: 'MAN', descripcion: desc, cantidad: 1, precio_unitario: precio });
+    renderCarrito();
+}
+
+function renderCarrito() {
+    const tb = document.getElementById('carritoBody');
+    let total = 0;
+    tb.innerHTML = CARRITO.map((it, idx) => {
+        const sub = it.cantidad * it.precio_unitario;
+        total += sub;
+        return `
+            <tr>
+                <td>${it.descripcion}</td>
+                <td class="right"><input type="number" min="1" value="${it.cantidad}" style="width:60px;text-align:right;padding:4px;" onchange="CARRITO[${idx}].cantidad=Number(this.value)||1;renderCarrito();"></td>
+                <td class="right">$ ${fmt(it.precio_unitario)}</td>
+                <td class="right"><strong>$ ${fmt(sub)}</strong></td>
+                <td class="right"><button class="btn-danger" onclick="CARRITO.splice(${idx},1);renderCarrito();">✕</button></td>
+            </tr>
+        `;
+    }).join('');
+    document.getElementById('totalTxt').textContent = '$ ' + fmt(total);
+}
+
+document.getElementById('buscadorCli').addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    const box = document.getElementById('listaClis');
+    if (q.length < 2) { box.style.display = 'none'; return; }
+    const hits = (CATALOGO.clientes || []).filter(c =>
+        (c.nombre || '').toLowerCase().includes(q) || (c.dni || '').toLowerCase().includes(q)
+    ).slice(0, 15);
+    if (!hits.length) { box.style.display = 'none'; return; }
+    box.innerHTML = hits.map(c => `
+        <div class="res-item" onclick='seleccionarCli(${JSON.stringify(c).replace(/'/g, "&#39;")})'>
+            <span>${c.nombre}</span>
+            <small style="color:#94a3b8;">DNI: ${c.dni || c.cuit || '-'}</small>
+        </div>
+    `).join('');
+    box.style.display = 'block';
+});
+
+function seleccionarCli(c) {
+    CLIENTE_SEL = c;
+    document.getElementById('cliSelTxt').textContent = `${c.nombre} (${c.dni || c.cuit || ''})`;
+    document.getElementById('buscadorCli').value = '';
+    document.getElementById('listaClis').style.display = 'none';
+}
+
+function limpiarCliente() {
+    CLIENTE_SEL = null;
+    document.getElementById('cliSelTxt').textContent = 'CONSUMIDOR FINAL';
+}
+
+function toggleCuotas() {
+    const mp = document.getElementById('medioPago').value;
+    document.getElementById('cuotasSel').style.display = mp === 'credito_personal' ? 'block' : 'none';
+}
+
+async function confirmarVenta() {
+    if (!CARRITO.length) return alert('Agregá al menos un artículo.');
+    const total = CARRITO.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0);
+    const medio = document.getElementById('medioPago').value;
+    const cuotas = medio === 'credito_personal' ? parseInt(document.getElementById('cuotasSel').value, 10) : 1;
+    if (medio === 'credito_personal' && !CLIENTE_SEL) {
+        return alert('Para Crédito Personal debés seleccionar un cliente.');
+    }
+
+    const btn = document.getElementById('btnConfirmar');
+    btn.disabled = true;
+    btn.textContent = 'Procesando...';
+
+    try {
+        let nroHasar = 0;
+        let pvHasar = 7;
+        let comp = '';
+
+        if (document.getElementById('chkHasar').checked) {
+            const payloadHasar = {
+                tipo_comprobante: 'FACTURA_B',
+                cliente: {
+                    nombre: CLIENTE_SEL ? CLIENTE_SEL.nombre : 'CONSUMIDOR FINAL',
+                    documento: CLIENTE_SEL ? (CLIENTE_SEL.dni || CLIENTE_SEL.cuit || '') : '',
+                    condicion_iva: 'Consumidor Final'
+                },
+                items: CARRITO.map(i => ({
+                    descripcion: i.descripcion,
+                    cantidad: i.cantidad,
+                    precio_unitario: i.precio_unitario,
+                    alicuota_iva: 0
+                })),
+                pagos: [{ descripcion: medio, monto: total }]
+            };
+            const rH = await fetch('/imprimir', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payloadHasar)
+            });
+            const jH = await rH.json();
+            if (!rH.ok || jH.exito === false) {
+                if (!confirm('Error en Hasar: ' + (jH.mensaje || 'Sin conexión') + '\n\n¿Guardar igual la venta en contingencia sin ticket fiscal?')) {
+                    return;
+                }
+            } else {
+                nroHasar = parseInt(jH.numero_comprobante || '0', 10);
+                if (nroHasar > 0) {
+                    comp = String(pvHasar).padStart(5, '0') + '-' + String(nroHasar).padStart(8, '0');
+                }
+            }
+        }
+
+        const ventaPayload = {
+            id_sucursal: CATALOGO.sucursal_id || 1,
+            id_cliente: CLIENTE_SEL ? CLIENTE_SEL.id : 0,
+            cliente_nombre: CLIENTE_SEL ? CLIENTE_SEL.nombre : 'CONSUMIDOR FINAL',
+            cliente_documento: CLIENTE_SEL ? (CLIENTE_SEL.dni || CLIENTE_SEL.cuit || '') : '',
+            tipo_comprobante: 'FACTURA_B',
+            punto_venta: nroHasar > 0 ? pvHasar : 0,
+            numero_factura: nroHasar,
+            comprobante: comp,
+            total: total,
+            items: CARRITO,
+            pagos: [{ medio_pago: medio, monto: total, cuotas: cuotas }]
+        };
+
+        const rV = await fetch('/api/contingencia/venta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ventaPayload)
+        });
+        const jV = await rV.json();
+        if (!jV.ok) return alert('Error guardando venta: ' + (jV.mensaje || ''));
+
+        if (medio === 'credito_personal') {
+            const valorCuota = total / cuotas;
+            const htmlPagare = `
+                <html><body style="font-family:Arial,sans-serif;padding:28px;">
+                    <h2 style="text-align:center;margin-bottom:4px;">PAGARÉ SIN NÚMERO (CONTINGENCIA OFFLINE)</h2>
+                    <p style="text-align:center;color:#555;margin-top:0;">Tiendas La Marina — ${CATALOGO.sucursal_nombre}</p>
+                    <hr>
+                    <p><strong>Fecha:</strong> ${new Date().toLocaleString('es-AR')}</p>
+                    <p><strong>Cliente:</strong> ${ventaPayload.cliente_nombre} (${ventaPayload.cliente_documento})</p>
+                    <p><strong>Comprobante Ref.:</strong> ${jV.comprobante || jV.uuid_offline}</p>
+                    <p><strong>Importe Total:</strong> $ ${fmt(total)} en <strong>${cuotas} cuota(s)</strong> de <strong>$ ${fmt(valorCuota)}</strong></p>
+                    <br><br><br>
+                    <p style="border-top:1px solid #000;width:260px;text-align:center;padding-top:6px;">Firma del Cliente</p>
+                </body></html>`;
+            fetch('/imprimir/documento', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ titulo: 'Pagaré Contingencia', formato: 'a4', copias: 1, html: htmlPagare })
+            }).catch(() => {});
+        }
+
+        CARRITO = [];
+        limpiarCliente();
+        renderCarrito();
+        await cargarVentas();
+        alert('✅ Venta registrada en contingencia' + (comp ? ' (' + comp + ')' : '') + '.');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '✅ FACTURAR Y GUARDAR VENTA';
+    }
+}
+
+async function sincronizarAhora() {
+    const r = await fetch('/api/contingencia/sincronizar', { method: 'POST' });
+    const j = await r.json();
+    await cargarTodo();
+    alert(`Sincronización finalizada.\nEnviadas: ${j.enviadas}\nFallidas: ${j.fallidas}${j.ultimo_err ? '\nDetalle: ' + j.ultimo_err : ''}`);
+}
+
+cargarTodo();
+</script>
+</body>
+</html>
