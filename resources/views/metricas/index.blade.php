@@ -358,7 +358,9 @@
                         </thead>
                         <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60 font-sans">
                             @forelse($metricasVentas['filas'] as $i => $row)
-                                <tr class="hover:bg-indigo-50/50 dark:hover:bg-slate-700/40 transition"
+                                <tr class="hover:bg-indigo-50/50 dark:hover:bg-slate-700/40 transition cursor-pointer"
+                                    title="Clic para ver composición de {{ $row['dimension'] }}"
+                                    onclick="abrirDesgloseModal('{{ addslashes($row['dimension']) }}')"
                                     x-show="!busquedaTabla || '{{ addslashes(mb_strtolower($row['dimension'])) }}'.includes(busquedaTabla.toLowerCase())">
                                     <td class="py-2.5 px-3 font-mono text-[10px] text-slate-400">{{ $i + 1 }}</td>
                                     <td class="py-2.5 px-3 font-bold text-slate-900 dark:text-white text-xs">
@@ -690,5 +692,108 @@
         </div>
 
     </div>
+
+    <!-- MODAL DE DESGLOSE / COMPOSICIÓN -->
+    <div id="modalDesglose" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-4xl max-h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-700">
+                <div>
+                    <h3 class="text-sm font-black uppercase text-slate-800 dark:text-white">
+                        🔍 Composición de: <span id="desgloseTitulo" class="text-indigo-600 dark:text-indigo-400"></span>
+                    </h3>
+                    <p class="text-[11px] text-slate-500" id="desgloseSubtitulo"></p>
+                </div>
+                <button type="button" onclick="cerrarDesgloseModal()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg font-bold px-2">✕</button>
+            </div>
+            <div class="px-5 py-2.5 border-b border-slate-100 dark:border-slate-700/60 flex flex-wrap items-center gap-1.5 bg-slate-50 dark:bg-slate-900/40" id="desgloseTabs">
+                <span class="text-[10px] font-black uppercase text-slate-500 mr-1">Ver por:</span>
+                @foreach([
+                    'articulo' => 'Artículo',
+                    'fabricante' => 'Marca / Fabricante',
+                    'subcategoria' => 'Subcategoría',
+                    'talle' => 'Talle',
+                    'categoria' => 'Categoría',
+                    'sucursal' => 'Sucursal',
+                    'medio_pago' => 'Medio de Pago',
+                ] as $k => $lbl)
+                    <button type="button" data-dim="{{ $k }}" onclick="cargarDesglose('{{ $k }}')"
+                            class="desglose-tab px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50">
+                        {{ $lbl }}
+                    </button>
+                @endforeach
+            </div>
+            <div class="overflow-y-auto flex-1 p-4">
+                <table class="w-full text-xs">
+                    <thead>
+                        <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500">
+                            <th class="py-2 px-2 text-left">#</th>
+                            <th class="py-2 px-2 text-left">Detalle</th>
+                            <th class="py-2 px-2 text-right">Cant.</th>
+                            <th class="py-2 px-2 text-center">% Cant.</th>
+                            <th class="py-2 px-2 text-right">Total</th>
+                            <th class="py-2 px-2 text-center">% Total</th>
+                            <th class="py-2 px-2 text-right">Prom.</th>
+                            <th class="py-2 px-2 text-center">Tickets</th>
+                        </tr>
+                    </thead>
+                    <tbody id="desgloseBody" class="divide-y divide-slate-100 dark:divide-slate-700/60"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    let _desgloseValor = '';
+    function abrirDesgloseModal(valor) {
+        _desgloseValor = valor;
+        document.getElementById('desgloseTitulo').textContent = valor;
+        const modal = document.getElementById('modalDesglose');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        cargarDesglose('articulo');
+    }
+    function cerrarDesgloseModal() {
+        const modal = document.getElementById('modalDesglose');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    async function cargarDesglose(desglosePor) {
+        document.querySelectorAll('.desglose-tab').forEach(b => {
+            const active = b.dataset.dim === desglosePor;
+            b.classList.toggle('bg-indigo-600', active);
+            b.classList.toggle('text-white', active);
+            b.classList.toggle('bg-white', !active);
+        });
+        const tb = document.getElementById('desgloseBody');
+        tb.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-400">Cargando composición...</td></tr>';
+
+        const params = new URLSearchParams({
+            fecha_desde: @json($fechaDesde ?? now()->format('Y-m-d')),
+            fecha_hasta: @json($fechaHasta ?? now()->format('Y-m-d')),
+            sucursal_id: @json($sucursalId ?? 'all'),
+            filtro_dimension: @json($dimensionVentas ?? 'categoria'),
+            filtro_valor: _desgloseValor,
+            desglose_por: desglosePor,
+        });
+        const r = await fetch('{{ route("metricas.desglose") }}?' + params.toString());
+        const j = await r.json();
+        const fmt = n => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        document.getElementById('desgloseSubtitulo').textContent =
+            `${(j.filas || []).length} filas | Total: ${j.total_cantidad} u. | $ ${fmt(j.total_importe)}`;
+
+        tb.innerHTML = (j.filas || []).map((f, i) => `
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                <td class="py-2 px-2 font-mono text-slate-400">${i + 1}</td>
+                <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-100">${f.etiqueta}</td>
+                <td class="py-2 px-2 text-right font-mono">${f.cantidad}</td>
+                <td class="py-2 px-2 text-center font-mono text-indigo-600">${f.pct_cantidad}%</td>
+                <td class="py-2 px-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">$ ${fmt(f.total)}</td>
+                <td class="py-2 px-2 text-center font-mono text-emerald-600">${f.pct_total}%</td>
+                <td class="py-2 px-2 text-right font-mono">$ ${fmt(f.promedio)}</td>
+                <td class="py-2 px-2 text-center font-mono">${f.tickets}</td>
+            </tr>
+        `).join('') || '<tr><td colspan="8" class="py-6 text-center text-slate-400">Sin datos para este desglose.</td></tr>';
+    }
+    </script>
 </x-app-layout>
 

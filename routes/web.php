@@ -343,6 +343,7 @@ Route::middleware('auth')->group(function () {
 
     // --- MÓDULO MÉTRICAS BI / TABLERO DE CONTROL (POWERBI STYLE) ---
     Route::get('/metricas', [\App\Http\Controllers\MetricasController::class, 'index'])->name('metricas.index');
+    Route::get('/metricas/desglose', [\App\Http\Controllers\MetricasController::class, 'desglose'])->name('metricas.desglose');
     Route::get('/metricas/exportar', [\App\Http\Controllers\MetricasController::class, 'index'])->name('metricas.exportar');
 });
 

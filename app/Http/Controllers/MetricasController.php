@@ -580,5 +580,91 @@ class MetricasController extends Controller
 
         return $response;
     }
+
+    /**
+     * Drill-down: composición de una fila de la tabla resumen por otra dimensión (artículo, marca, talle, subcategoría, etc.).
+     */
+    public function desglose(Request $request)
+    {
+        $fechaDesde = $request->input('fecha_desde', now()->startOfDay()->format('Y-m-d'));
+        $fechaHasta = $request->input('fecha_hasta', now()->format('Y-m-d'));
+        $sucursalId = $request->input('sucursal_id');
+        $filtroDim  = $request->input('filtro_dimension', 'categoria');
+        $filtroVal  = (string) $request->input('filtro_valor', '');
+        $desglosePor = $request->input('desglose_por', 'articulo');
+
+        $q = DB::table('ventas_items as vi')
+            ->join('ventas as v', 'vi.id_venta', '=', 'v.id')
+            ->leftJoin('productos as p', 'vi.id_producto', '=', 'p.id')
+            ->leftJoin('productos_categorias as c', 'p.categoria_id', '=', 'c.id')
+            ->leftJoin('productos_fabricantes as f', 'p.fabricante_id', '=', 'f.id')
+            ->leftJoin('productos_subcategorias as subc', 'p.subcategoria_id', '=', 'subc.id')
+            ->leftJoin('sucursales as s', 'v.id_sucursal', '=', 's.id')
+            ->where('v.estado', 'completada')
+            ->whereNotIn('v.tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
+            ->whereDate('v.fecha', '>=', $fechaDesde)
+            ->whereDate('v.fecha', '<=', $fechaHasta);
+
+        if ($sucursalId && $sucursalId !== 'all') {
+            $q->where('v.id_sucursal', (int) $sucursalId);
+        }
+
+        $exprFiltro = match ($filtroDim) {
+            'categoria'        => "COALESCE(NULLIF(TRIM(c.nombre), ''), '(*) NINGUNO')",
+            'fabricante'       => "COALESCE(NULLIF(TRIM(f.nombre), ''), '(*) SIN MARCA')",
+            'subcategoria'     => "COALESCE(NULLIF(TRIM(subc.nombre), ''), '(*) SIN SUBCATEGORÍA')",
+            'sucursal'         => "COALESCE(NULLIF(TRIM(s.nombre), ''), 'Sin Sucursal')",
+            'medio_pago'       => "COALESCE(NULLIF(TRIM(v.medio_pago), ''), 'otros')",
+            'tipo_comprobante' => "COALESCE(NULLIF(TRIM(v.tipo_comprobante), ''), 'OTRO')",
+            default            => "COALESCE(NULLIF(TRIM(c.nombre), ''), '(*) NINGUNO')",
+        };
+        $q->whereRaw("{$exprFiltro} = ?", [$filtroVal]);
+
+        $exprDesglose = match ($desglosePor) {
+            'articulo'         => "COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
+            'fabricante'       => "COALESCE(NULLIF(TRIM(f.nombre), ''), '(*) SIN MARCA')",
+            'subcategoria'     => "COALESCE(NULLIF(TRIM(subc.nombre), ''), '(*) SIN SUBCATEGORÍA')",
+            'talle'            => "COALESCE(NULLIF(TRIM(p.talle), ''), 'Sin Talle')",
+            'categoria'        => "COALESCE(NULLIF(TRIM(c.nombre), ''), '(*) NINGUNO')",
+            'sucursal'         => "COALESCE(NULLIF(TRIM(s.nombre), ''), 'Sin Sucursal')",
+            'medio_pago'       => "COALESCE(NULLIF(TRIM(v.medio_pago), ''), 'otros')",
+            'tipo_comprobante' => "COALESCE(NULLIF(TRIM(v.tipo_comprobante), ''), 'OTRO')",
+            default            => "COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
+        };
+
+        $filas = $q->selectRaw("
+                {$exprDesglose} as etiqueta,
+                SUM(vi.cantidad) as cantidad,
+                SUM(vi.subtotal) as total,
+                COUNT(DISTINCT v.id) as tickets
+            ")
+            ->groupByRaw($exprDesglose)
+            ->orderByDesc('total')
+            ->get();
+
+        $totalCant = max(0.0001, (float) $filas->sum('cantidad'));
+        $totalImp  = max(0.0001, (float) $filas->sum('total'));
+
+        $resultado = $filas->map(function ($r) use ($totalCant, $totalImp) {
+            $cant = (float) $r->cantidad;
+            $tot  = (float) $r->total;
+            return [
+                'etiqueta'     => $r->etiqueta,
+                'cantidad'     => $cant,
+                'total'        => $tot,
+                'tickets'      => (int) $r->tickets,
+                'promedio'     => $cant > 0 ? round($tot / $cant, 2) : 0,
+                'pct_cantidad' => round(($cant / $totalCant) * 100, 1),
+                'pct_total'    => round(($tot / $totalImp) * 100, 1),
+            ];
+        });
+
+        return response()->json([
+            'ok'             => true,
+            'total_cantidad' => (float) $filas->sum('cantidad'),
+            'total_importe'  => (float) $filas->sum('total'),
+            'filas'          => $resultado,
+        ]);
+    }
 }
 
