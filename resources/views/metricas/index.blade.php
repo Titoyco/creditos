@@ -711,7 +711,6 @@
                     'articulo' => 'Artículo',
                     'fabricante' => 'Marca / Fabricante',
                     'subcategoria' => 'Subcategoría',
-                    'talle' => 'Talle',
                     'categoria' => 'Categoría',
                     'sucursal' => 'Sucursal',
                     'medio_pago' => 'Medio de Pago',
@@ -775,24 +774,32 @@
             filtro_valor: _desgloseValor,
             desglose_por: desglosePor,
         });
-        const r = await fetch('{{ route("metricas.desglose") }}?' + params.toString());
-        const j = await r.json();
-        const fmt = n => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        document.getElementById('desgloseSubtitulo').textContent =
-            `${(j.filas || []).length} filas | Total: ${j.total_cantidad} u. | $ ${fmt(j.total_importe)}`;
+        try {
+            const r = await fetch('{{ route("metricas.desglose") }}?' + params.toString());
+            const j = await r.json();
+            if (!r.ok || !j.ok) {
+                tb.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-rose-500">Error: ${j.mensaje || j.message || r.status}</td></tr>`;
+                return;
+            }
+            const fmt = n => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            document.getElementById('desgloseSubtitulo').textContent =
+                `${(j.filas || []).length} filas | Total: ${j.total_cantidad} u. | $ ${fmt(j.total_importe)}`;
 
-        tb.innerHTML = (j.filas || []).map((f, i) => `
-            <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                <td class="py-2 px-2 font-mono text-slate-400">${i + 1}</td>
-                <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-100">${f.etiqueta}</td>
-                <td class="py-2 px-2 text-right font-mono">${f.cantidad}</td>
-                <td class="py-2 px-2 text-center font-mono text-indigo-600">${f.pct_cantidad}%</td>
-                <td class="py-2 px-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">$ ${fmt(f.total)}</td>
-                <td class="py-2 px-2 text-center font-mono text-emerald-600">${f.pct_total}%</td>
-                <td class="py-2 px-2 text-right font-mono">$ ${fmt(f.promedio)}</td>
-                <td class="py-2 px-2 text-center font-mono">${f.tickets}</td>
-            </tr>
-        `).join('') || '<tr><td colspan="8" class="py-6 text-center text-slate-400">Sin datos para este desglose.</td></tr>';
+            tb.innerHTML = (j.filas || []).map((f, i) => `
+                <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                    <td class="py-2 px-2 font-mono text-slate-400">${i + 1}</td>
+                    <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-100">${f.etiqueta}</td>
+                    <td class="py-2 px-2 text-right font-mono">${f.cantidad}</td>
+                    <td class="py-2 px-2 text-center font-mono text-indigo-600">${f.pct_cantidad}%</td>
+                    <td class="py-2 px-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">$ ${fmt(f.total)}</td>
+                    <td class="py-2 px-2 text-center font-mono text-emerald-600">${f.pct_total}%</td>
+                    <td class="py-2 px-2 text-right font-mono">$ ${fmt(f.promedio)}</td>
+                    <td class="py-2 px-2 text-center font-mono">${f.tickets}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="8" class="py-6 text-center text-slate-400">Sin datos para este desglose.</td></tr>';
+        } catch (err) {
+            tb.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-rose-500">Error de red o formato: ${err.message}</td></tr>`;
+        }
     }
     </script>
 </x-app-layout>

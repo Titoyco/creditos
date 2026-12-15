@@ -602,8 +602,8 @@ class MetricasController extends Controller
             ->leftJoin('sucursales as s', 'v.id_sucursal', '=', 's.id')
             ->where('v.estado', 'completada')
             ->whereNotIn('v.tipo_comprobante', ['PRESUPUESTO', 'REMITO', 'NOTA_CREDITO', 'NOTA_CREDITO_A', 'NOTA_CREDITO_B', 'NOTA_CREDITO_C'])
-            ->whereDate('v.fecha', '>=', $fechaDesde)
-            ->whereDate('v.fecha', '<=', $fechaHasta);
+            ->where('v.fecha', '>=', $fechaDesde . ' 00:00:00')
+            ->where('v.fecha', '<=', $fechaHasta . ' 23:59:59');
 
         if ($sucursalId && $sucursalId !== 'all') {
             $q->where('v.id_sucursal', (int) $sucursalId);
@@ -624,7 +624,6 @@ class MetricasController extends Controller
             'articulo'         => "COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(vi.descripcion), ''), 'Artículo sin nombre')",
             'fabricante'       => "COALESCE(NULLIF(TRIM(f.nombre), ''), '(*) SIN MARCA')",
             'subcategoria'     => "COALESCE(NULLIF(TRIM(subc.nombre), ''), '(*) SIN SUBCATEGORÍA')",
-            'talle'            => "COALESCE(NULLIF(TRIM(p.talle), ''), 'Sin Talle')",
             'categoria'        => "COALESCE(NULLIF(TRIM(c.nombre), ''), '(*) NINGUNO')",
             'sucursal'         => "COALESCE(NULLIF(TRIM(s.nombre), ''), 'Sin Sucursal')",
             'medio_pago'       => "COALESCE(NULLIF(TRIM(v.medio_pago), ''), 'otros')",
