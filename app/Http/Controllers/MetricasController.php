@@ -586,6 +586,7 @@ class MetricasController extends Controller
      */
     public function desglose(Request $request)
     {
+        try {
         $fechaDesde = $request->input('fecha_desde', now()->startOfDay()->format('Y-m-d'));
         $fechaHasta = $request->input('fecha_hasta', now()->format('Y-m-d'));
         $sucursalId = $request->input('sucursal_id');
@@ -664,6 +665,12 @@ class MetricasController extends Controller
             'total_importe'  => (float) $filas->sum('total'),
             'filas'          => $resultado,
         ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'ok'      => false,
+                'mensaje' => $e->getMessage(),
+            ], 200);
+        }
     }
 }
 
