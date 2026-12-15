@@ -638,7 +638,7 @@ class MetricasController extends Controller
                 SUM(vi.subtotal) as total,
                 COUNT(DISTINCT v.id) as tickets
             ")
-            ->groupByRaw($exprDesglose)
+            ->groupBy('etiqueta')
             ->orderByDesc('total')
             ->get();
 
