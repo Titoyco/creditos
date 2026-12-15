@@ -695,7 +695,7 @@
 
     <!-- MODAL DE DESGLOSE / COMPOSICIÓN -->
     <div id="modalDesglose" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
-        <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-4xl max-h-[88vh] flex flex-col">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
             <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-700">
                 <div>
                     <h3 class="text-sm font-black uppercase text-slate-800 dark:text-white">
@@ -721,7 +721,7 @@
                     </button>
                 @endforeach
             </div>
-            <div class="overflow-y-auto flex-1 p-4">
+            <div class="overflow-y-auto flex-1 min-h-0 p-4">
                 <table class="w-full text-xs">
                     <thead>
                         <tr class="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500 select-none">
