@@ -598,7 +598,7 @@ class MetricasController extends Controller
             ->join('ventas as v', 'vi.id_venta', '=', 'v.id')
             ->leftJoin('productos as p', 'vi.id_producto', '=', 'p.id')
             ->leftJoin('productos_categorias as c', 'p.categoria_id', '=', 'c.id')
-            ->leftJoin('productos_fabricantes as f', 'p.fabricante_id', '=', 'f.id')
+            ->leftJoin('proveedores as f', 'p.proveedor_id', '=', 'f.id')
             ->leftJoin('productos_subcategorias as subc', 'p.subcategoria_id', '=', 'subc.id')
             ->leftJoin('sucursales as s', 'v.id_sucursal', '=', 's.id')
             ->where('v.estado', 'completada')
