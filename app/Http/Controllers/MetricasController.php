@@ -130,11 +130,11 @@ class MetricasController extends Controller
         if ($fechaHasta) $baseItems->where('v.fecha', '<=', $fechaHasta . ' 23:59:59');
         if ($idSucursal) $baseItems->where('v.id_sucursal', $idSucursal);
 
-        $itemsAgg = (clone $baseItems)->selectRaw('
+        $itemsAgg = (clone $baseItems)->selectRaw("
             COALESCE(SUM(vi.cantidad), 0) as total_prendas,
             COALESCE(SUM(vi.descuento), 0) as total_descuento_items,
-            COALESCE(SUM(vi.cantidad * vi.precio_unitario), 0) as total_bruto
-        ')->first();
+            COALESCE(SUM(CASE WHEN v.tipo_comprobante NOT LIKE 'NOTA_CREDITO%' THEN vi.cantidad * vi.precio_unitario ELSE 0 END), 0) as total_bruto
+        ")->first();
 
         $totalPrendas = (float) ($itemsAgg->total_prendas ?? 0);
         $totalDescuentoItems = (float) ($itemsAgg->total_descuento_items ?? 0);

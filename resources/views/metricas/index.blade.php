@@ -224,7 +224,9 @@
                 </div>
 
                 <!-- Descuentos Aplicados -->
-                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xs space-y-1">
+                <div onclick="document.getElementById('modalDescuentosDetalle').classList.remove('hidden');document.getElementById('modalDescuentosDetalle').classList.add('flex');"
+                     class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xs space-y-1 cursor-pointer hover:border-rose-400 transition"
+                     title="Clic para ver composición de descuentos">
                     <span class="text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 block">Descuentos</span>
                     <span class="text-lg sm:text-xl font-mono font-black text-rose-600 dark:text-rose-400 block">
                         -$ {{ number_format($metricasVentas['kpis']['total_descuento'], 2, ',', '.') }}
@@ -693,6 +695,30 @@
 
     </div>
 
+    <!-- MODAL DE COMPOSICIÓN DE DESCUENTOS -->
+    <div id="modalDescuentosDetalle" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-md p-5">
+            <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2.5 mb-3">
+                <h3 class="text-sm font-black uppercase text-rose-600">📊 Composición de Descuentos</h3>
+                <button type="button" onclick="document.getElementById('modalDescuentosDetalle').classList.add('hidden');document.getElementById('modalDescuentosDetalle').classList.remove('flex');" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <div class="space-y-2 text-xs">
+                <div class="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-700">
+                    <span class="text-slate-600 dark:text-slate-300">Descuentos en Ítems (renglones):</span>
+                    <strong class="font-mono text-rose-600">-$ {{ number_format($metricasVentas['kpis']['total_descuento_items'] ?? 0, 2, ',', '.') }}</strong>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-700">
+                    <span class="text-slate-600 dark:text-slate-300">Descuentos en Cabecera / Bonificaciones:</span>
+                    <strong class="font-mono text-rose-600">-$ {{ number_format($metricasVentas['kpis']['total_descuento_cabecera'] ?? 0, 2, ',', '.') }}</strong>
+                </div>
+                <div class="flex justify-between py-2 font-black text-sm">
+                    <span>Total Descuentos:</span>
+                    <span class="font-mono text-rose-600">-$ {{ number_format($metricasVentas['kpis']['total_descuento'] ?? 0, 2, ',', '.') }}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL DE DESGLOSE / COMPOSICIÓN -->
     <div id="modalDesglose" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
         <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
@@ -772,7 +798,7 @@
         const params = new URLSearchParams({
             fecha_desde: @json($fechaDesde ?? now()->format('Y-m-d')),
             fecha_hasta: @json($fechaHasta ?? now()->format('Y-m-d')),
-            sucursal_id: @json(request('sucursal', 'todas')),
+            sucursal_id: @json(request('sucursal') ?: request('sucursal_id', 'todas')),
             filtro_dimension: @json($dimensionVentas ?? 'categoria'),
             filtro_valor: _desgloseValor,
             desglose_por: desglosePor,
