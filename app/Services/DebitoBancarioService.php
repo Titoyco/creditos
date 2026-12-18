@@ -1060,8 +1060,19 @@ class DebitoBancarioService
             $cliente = Cliente::lockForUpdate()->findOrFail($itemLock->id_cliente);
             $user = auth()->user();
 
-            if ($itemLock->resultado !== 'pendiente') {
+            if (in_array($itemLock->resultado, ['cobrado', 'doble_cobro_favor'], true)) {
                 return $itemLock;
+            }
+
+            // Preservar resultado previo en historial_devoluciones si aún no estaba registrado
+            if ($itemLock->resultado === 'rechazado' && $itemLock->fecha_resultado && empty($itemLock->historial_devoluciones)) {
+                $itemLock->historial_devoluciones = [[
+                    'fecha'     => $itemLock->fecha_resultado->format('Y-m-d'),
+                    'resultado' => $itemLock->resultado,
+                    'codigo'    => $itemLock->codigo_motivo ?: 'RECHAZADO',
+                    'importe'   => (float) $itemLock->importe_enviado,
+                ]];
+                $itemLock->save();
             }
 
             $cuotasSnapshot = is_array($itemLock->cuotas_enviadas) ? $itemLock->cuotas_enviadas : [];
