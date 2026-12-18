@@ -4,6 +4,24 @@ Todos los cambios relevantes del sistema se documentan cronológicamente en este
 
 ---
 
+## [5.2.4] — 2026-12-18
+
+### Agregado
+- **POS de Contingencia Offline (`puente-impresion/contingencia.go`, `ui/contingencia.html`, `ContingenciaController.php`):**
+  - Buffer local integrado en `LaMarina-PrintMonitor.exe` (`http://127.0.0.1:8585/contingencia`) con catálogo local de artículos y clientes, lector de código de barras, emisión Hasar 2G, impresión de pagarés sin número y sincronización automática/manual hacia `/api/contingencia/catalogo` y `/api/contingencia/sincronizar-venta`.
+- **Reintegro de Saldo a Favor (`ClienteController::reintegrarSaldoFavor`, `clientes/estado-cuenta.blade.php`):**
+  - Nuevo botón **💸 Reintegrar Saldo** y ruta `POST /clientes/{cliente}/saldo-favor/reintegrar` para devolver dinero al cliente registrando el retiro automático en caja cuando es en efectivo.
+- **Débito Bancario BCH — Devoluciones parciales (`DebitoBancarioService.php`, `DebitoBancarioController.php`, `bancos/envios/show.blade.php`):**
+  - Nueva columna JSON `historial_devoluciones` en `envios_bancarios_items` para acumular múltiples rendiciones parciales sin pisar fechas anteriores.
+  - Tarjetas de **Totales por Fecha de Devolución**, columna **Fecha**, filtro por fecha, ordenamiento completo por todas las columnas y extracción automática de la fecha real de cada fila del `.rendi` con idempotencia por fecha.
+- **Métricas BI (`MetricasController.php`, `metricas/index.blade.php`):**
+  - Nuevo modal de **Composición / Drill-down** (`GET /metricas/desglose`) al hacer clic en cualquier fila de la tabla resumen, con desglose por Artículo, Marca/Fabricante, Subcategoría, Categoría, Sucursal y Medio de Pago, ordenable asc/desc y filtrando por la sucursal activa.
+  - Nuevo modal de **Composición de Descuentos** al hacer clic en la tarjeta Descuentos.
+
+### Corregido
+- **Métricas BI:** excluidas las Notas de Crédito del cálculo de `Subtotal Bruto` y `total_descuento_cabecera` para evitar duplicación en los totales.
+- **Monitor de Impresión (`public/js/print-monitor-client.js`):** reemplazado `visibility:hidden` por `opacity:0` en el iframe oculto de auto-impresión para evitar PDFs en blanco en Windows 7.
+
 ## [5.2.3] — 2026-12-14
 
 ### Agregado
