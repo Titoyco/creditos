@@ -795,10 +795,11 @@
         const tb = document.getElementById('desgloseBody');
         tb.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-400">Cargando composición...</td></tr>';
 
+        const selSuc = document.querySelector('select[name*="sucursal"]');
         const params = new URLSearchParams({
             fecha_desde: @json($fechaDesde ?? now()->format('Y-m-d')),
             fecha_hasta: @json($fechaHasta ?? now()->format('Y-m-d')),
-            sucursal_id: @json(request('sucursal') ?: request('sucursal_id', 'todas')),
+            sucursal_id: selSuc ? selSuc.value : @json(request('sucursal') ?: request('sucursal_id', 'todas')),
             filtro_dimension: @json($dimensionVentas ?? 'categoria'),
             filtro_valor: _desgloseValor,
             desglose_por: desglosePor,
