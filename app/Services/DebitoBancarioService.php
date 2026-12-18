@@ -1489,6 +1489,14 @@ class DebitoBancarioService
             return null;
         }
 
+        $fechaLinea = $fechaDefault;
+        foreach ([substr($line, 208, 8), substr($line, 25, 8)] as $fRaw) {
+            if (preg_match('/^(\d{2})(\d{2})(\d{4})$/', trim($fRaw), $m) && checkdate((int) $m[2], (int) $m[1], (int) $m[3])) {
+                $fechaLinea = "{$m[3]}-{$m[2]}-{$m[1]}";
+                break;
+            }
+        }
+
         return [
             'dni'        => $dni,
             'cuenta'     => '',
@@ -1498,7 +1506,7 @@ class DebitoBancarioService
             'importe'    => $importe,
             'codigo'     => $codigo,
             'es_cobrado' => ($codigo === 'ACE'),
-            'fecha'      => $fechaDefault,
+            'fecha'      => $fechaLinea,
             'obs'        => null,
         ];
     }

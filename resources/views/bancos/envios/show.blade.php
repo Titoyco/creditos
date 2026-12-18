@@ -282,8 +282,8 @@
                             ]));
                         @endphp
                         <tr>
-                            <th class="py-2 px-3">Cliente / Cuenta</th>
-                            <th class="py-2 px-3">Créditos / Cuotas Enviadas</th>
+                            <th class="py-2 px-3"><a href="{{ $sortUrl('cliente') }}" class="hover:text-indigo-600">Cliente / Cuenta ⇅</a></th>
+                            <th class="py-2 px-3"><a href="{{ $sortUrl('credito') }}" class="hover:text-indigo-600">Créditos / Cuotas Enviadas ⇅</a></th>
                             <th class="py-2 px-3 text-right"><a href="{{ $sortUrl('importe') }}" class="hover:text-indigo-600">Importe ⇅</a></th>
                             <th class="py-2 px-3 text-center"><a href="{{ $sortUrl('resultado') }}" class="hover:text-indigo-600">Resultado / Motivo ⇅</a></th>
                             <th class="py-2 px-3 text-center"><a href="{{ $sortUrl('fecha_resultado') }}" class="hover:text-indigo-600">Fecha ⇅</a></th>

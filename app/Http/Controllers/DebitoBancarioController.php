@@ -125,14 +125,20 @@ class DebitoBancarioController extends Controller
         $sort = $request->get('sort');
         $dir = strtolower($request->get('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
         $sortable = [
-            'importe'         => 'importe_enviado',
-            'resultado'       => 'resultado',
-            'motivo'          => 'codigo_motivo',
-            'fecha_resultado' => 'fecha_resultado',
-            'prioridad'       => 'prioridad',
+            'cliente'         => 'clientes.nombre',
+            'credito'         => 'envios_bancarios_items.id_credito',
+            'importe'         => 'envios_bancarios_items.importe_enviado',
+            'resultado'       => 'envios_bancarios_items.resultado',
+            'motivo'          => 'envios_bancarios_items.codigo_motivo',
+            'fecha_resultado' => 'envios_bancarios_items.fecha_resultado',
+            'prioridad'       => 'envios_bancarios_items.prioridad',
         ];
         if ($sort && isset($sortable[$sort])) {
-            $query->orderBy($sortable[$sort], $dir)->orderBy('id', 'desc');
+            if ($sort === 'cliente') {
+                $query->leftJoin('clientes', 'envios_bancarios_items.id_cliente', '=', 'clientes.id')
+                    ->select('envios_bancarios_items.*');
+            }
+            $query->orderBy($sortable[$sort], $dir)->orderBy('envios_bancarios_items.id', 'desc');
         } elseif ($envio->banco === 'BCH') {
             $query->orderByRaw("CASE resultado WHEN 'pendiente' THEN 0 WHEN 'rechazado' THEN 1 WHEN 'doble_cobro_favor' THEN 2 ELSE 3 END")
                 ->orderByDesc('prioridad')
