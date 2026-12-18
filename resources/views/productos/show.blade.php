@@ -414,13 +414,17 @@
 
                 <form action="{{ route('productos.ajuste', $producto->id) }}" method="POST" class="space-y-4">
                     @csrf
-                    <div>
+                    <div x-data="{ stocksMap: @json($producto->stocks->pluck('stock', 'id_sucursal')) }">
                         <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sucursal a Impactar</label>
                         <select name="sucursal_id" x-model="sucursalSeleccionada" required class="w-full text-xs py-1.5 px-2.5 rounded-lg border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-white font-medium">
                             @foreach($sucursales as $suc)
                                 <option value="{{ $suc->id }}">{{ $suc->nombre }}</option>
                             @endforeach
                         </select>
+                        <div class="mt-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
+                            <span class="text-slate-600 dark:text-slate-400 font-semibold">Stock actual en sistema:</span>
+                            <strong class="font-mono text-emerald-700 dark:text-emerald-400" x-text="parseInt(stocksMap[sucursalSeleccionada] ?? 0) + ' unid.'"></strong>
+                        </div>
                     </div>
 
                     <div class="grid grid-cols-2 gap-3">
