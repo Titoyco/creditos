@@ -1301,7 +1301,7 @@ class DebitoBancarioService
 
         $formato = $this->detectarFormatoDevolucion($lines, $envio->banco);
 
-        $itemsPendientes = $envio->items()->with(['cliente', 'credito'])->where('resultado', 'pendiente')->get();
+        $itemsPendientes = $envio->items()->with(['cliente', 'credito'])->whereIn('resultado', ['pendiente', 'rechazado'])->get();
 
         $byRef = [];
         $byCredCuota = [];
