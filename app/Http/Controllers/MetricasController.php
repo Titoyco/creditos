@@ -114,13 +114,13 @@ class MetricasController extends Controller
         if ($fechaHasta) $qVentas->where('fecha', '<=', $fechaHasta . ' 23:59:59');
         if ($idSucursal) $qVentas->where('id_sucursal', $idSucursal);
 
-        $kpis = (clone $qVentas)->selectRaw('
+        $kpis = (clone $qVentas)->selectRaw("
             COUNT(id) as total_tickets,
             COALESCE(SUM(subtotal), 0) as total_subtotal,
-            COALESCE(SUM(descuento), 0) as total_descuento_cabecera,
+            COALESCE(SUM(CASE WHEN tipo_comprobante NOT LIKE 'NOTA_CREDITO%' THEN descuento ELSE 0 END), 0) as total_descuento_cabecera,
             COALESCE(SUM(recargo), 0) as total_recargo,
             COALESCE(SUM(total), 0) as total_cobrado
-        ')->first();
+        ")->first();
 
         // 2. Base agregada a nivel de ítems (prendas, descuentos de MOVIMIENTO_DETALLE y valor de lista)
         $baseItems = DB::table('venta_items as vi')
