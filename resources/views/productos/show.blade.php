@@ -427,14 +427,13 @@
                         <div>
                             <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Tipo de Movimiento</label>
                             <select name="tipo" x-model="tipoAjuste" required class="w-full text-xs py-1.5 px-2.5 rounded-lg border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-white font-medium">
-                                <option value="alta">Ingreso / Alta (+)</option>
-                                <option value="baja">Egreso / Baja (-)</option>
-                                <option value="correccion">Ajuste de Conteo</option>
+                                <option value="correccion" selected>Ajuste de Conteo</option>
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Cantidad (Unid.)</label>
-                            <input type="number" step="1" min="0.01" name="cantidad" required placeholder="Ej: 5" 
+                            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Cantidad (Unid. Enteras)</label>
+                            <input type="number" step="1" min="0" name="cantidad" required placeholder="Ej: 5"
+                                   oninput="this.value = this.value.replace(/[^0-9]/g, '')"
                                    class="w-full text-xs py-1.5 px-3 rounded-lg border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold text-right">
                         </div>
                     </div>
