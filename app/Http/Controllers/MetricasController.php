@@ -119,7 +119,7 @@ class MetricasController extends Controller
             COALESCE(SUM(subtotal), 0) as total_subtotal,
             COALESCE(SUM(CASE WHEN tipo_comprobante NOT LIKE 'NOTA_CREDITO%' THEN descuento ELSE 0 END), 0) as total_descuento_cabecera,
             COALESCE(SUM(recargo), 0) as total_recargo,
-            COALESCE(SUM(total), 0) as total_cobrado
+            COALESCE(SUM(CASE WHEN tipo_comprobante NOT IN ('PRESUPUESTO', 'REMITO') AND tipo_comprobante NOT LIKE 'NOTA_CREDITO%' THEN total ELSE 0 END), 0) as total_cobrado
         ")->first();
 
         // 2. Base agregada a nivel de ítems (prendas, descuentos de MOVIMIENTO_DETALLE y valor de lista)
