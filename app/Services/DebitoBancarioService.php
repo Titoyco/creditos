@@ -1387,6 +1387,15 @@ class DebitoBancarioService
                 }
                 $procesadosIds[$it->id] = true;
 
+                // Idempotencia: si este ítem ya tiene registrada esta fecha en su historial o fecha_resultado, no volver a procesarlo
+                $fechaLinea = $parsed['fecha'] ?? $fechaDefault;
+                $histExistente = is_array($it->historial_devoluciones) ? $it->historial_devoluciones : [];
+                $yaProcesadaFecha = ($it->fecha_resultado && $it->fecha_resultado->format('Y-m-d') === $fechaLinea)
+                    || collect($histExistente)->contains(fn ($h) => ($h['fecha'] ?? '') === $fechaLinea);
+                if ($yaProcesadaFecha) {
+                    continue;
+                }
+
                 $res = null;
                 if ($it->resultado === 'rechazado' && !$parsed['es_cobrado']) {
                     // Ya estaba rechazado y vuelve a venir rechazado: actualizar fecha, motivo e historial sin re-ejecutar transacción pesada
