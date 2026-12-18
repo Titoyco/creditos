@@ -229,7 +229,7 @@
                     <span class="text-lg sm:text-xl font-mono font-black text-rose-600 dark:text-rose-400 block">
                         -$ {{ number_format($metricasVentas['kpis']['total_descuento'], 2, ',', '.') }}
                     </span>
-                    <span class="text-[10px] text-slate-400 block">Promociones e Ítems Bonificados</span>
+                    <span class="text-[10px] text-slate-400 block">Promociones, Bonificaciones y N. Crédito</span>
                 </div>
 
                 <!-- Total Tickets -->
