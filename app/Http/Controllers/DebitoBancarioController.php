@@ -104,6 +104,14 @@ class DebitoBancarioController extends Controller
             $query->where('codigo_motivo', $request->motivo);
         }
 
+        if ($request->filled('fecha_resultado') && $request->fecha_resultado !== 'all') {
+            if ($request->fecha_resultado === 'sin_fecha') {
+                $query->whereNull('fecha_resultado');
+            } else {
+                $query->whereDate('fecha_resultado', $request->fecha_resultado);
+            }
+        }
+
         if ($request->filled('search')) {
             $s = trim($request->search);
             $query->whereHas('cliente', function ($q) use ($s) {
@@ -114,7 +122,18 @@ class DebitoBancarioController extends Controller
             });
         }
 
-        if ($envio->banco === 'BCH') {
+        $sort = $request->get('sort');
+        $dir = strtolower($request->get('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+        $sortable = [
+            'importe'         => 'importe_enviado',
+            'resultado'       => 'resultado',
+            'motivo'          => 'codigo_motivo',
+            'fecha_resultado' => 'fecha_resultado',
+            'prioridad'       => 'prioridad',
+        ];
+        if ($sort && isset($sortable[$sort])) {
+            $query->orderBy($sortable[$sort], $dir)->orderBy('id', 'desc');
+        } elseif ($envio->banco === 'BCH') {
             $query->orderByRaw("CASE resultado WHEN 'pendiente' THEN 0 WHEN 'rechazado' THEN 1 WHEN 'doble_cobro_favor' THEN 2 ELSE 3 END")
                 ->orderByDesc('prioridad')
                 ->orderBy('importe_enviado');
@@ -140,6 +159,20 @@ class DebitoBancarioController extends Controller
                 ->get();
         }
 
+        $resumenPorFecha = $envio->items()
+            ->selectRaw("
+                fecha_resultado,
+                COUNT(*) as cant,
+                SUM(CASE WHEN resultado IN ('cobrado', 'doble_cobro_favor') THEN 1 ELSE 0 END) as cant_cobrados,
+                SUM(CASE WHEN resultado IN ('cobrado', 'doble_cobro_favor') THEN importe_enviado ELSE 0 END) as total_cobrado,
+                SUM(CASE WHEN resultado = 'rechazado' THEN 1 ELSE 0 END) as cant_rechazados,
+                SUM(CASE WHEN resultado = 'rechazado' THEN importe_enviado ELSE 0 END) as total_rechazado,
+                SUM(importe_enviado) as total_enviado
+            ")
+            ->groupBy('fecha_resultado')
+            ->orderByDesc('fecha_resultado')
+            ->get();
+
         $totalMoraCondonada = (float) $envio->items()->sum('mora_condonada');
         $totalFavorGenerado = (float) $envio->items()->sum('importe_a_favor_generado');
         $pendientesCount = $envio->items()->where('resultado', 'pendiente')->count();
@@ -160,6 +193,7 @@ class DebitoBancarioController extends Controller
             'items',
             'resumenMotivos',
             'resumenPrioridades',
+            'resumenPorFecha',
             'totalMoraCondonada',
             'totalFavorGenerado',
             'pendientesCount',

@@ -222,6 +222,29 @@
             </div>
         @endif
 
+        @if(isset($resumenPorFecha) && $resumenPorFecha->isNotEmpty())
+            <div class="bg-white dark:bg-slate-800 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                <div class="text-[10px] font-black uppercase text-slate-500 mb-2">📅 Totales por Fecha de Devolución (clic para filtrar)</div>
+                <div class="flex flex-wrap gap-2">
+                    @foreach($resumenPorFecha as $rf)
+                        @php
+                            $fKey = $rf->fecha_resultado ? \Carbon\Carbon::parse($rf->fecha_resultado)->format('Y-m-d') : 'sin_fecha';
+                            $fLbl = $rf->fecha_resultado ? \Carbon\Carbon::parse($rf->fecha_resultado)->format('d/m/Y') : 'Sin fecha / Pendiente';
+                            $esActiva = request('fecha_resultado') === $fKey;
+                        @endphp
+                        <a href="{{ route('bancos.envios.show', array_merge(['envio' => $envio->id], request()->except('page'), ['fecha_resultado' => $esActiva ? 'all' : $fKey])) }}"
+                           class="px-3 py-1.5 rounded-lg border text-xs transition {{ $esActiva ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-indigo-50' }}">
+                            <div class="font-black">{{ $fLbl }} <span class="font-normal opacity-80">({{ $rf->cant }})</span></div>
+                            <div class="text-[10px] font-mono">
+                                ✓ {{ $rf->cant_cobrados }} ($ {{ number_format((float)$rf->total_cobrado, 2, ',', '.') }})
+                                · ✕ {{ $rf->cant_rechazados }} ($ {{ number_format((float)$rf->total_rechazado, 2, ',', '.') }})
+                            </div>
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+
         <!-- Filtros -->
         <form method="GET" class="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
             <input type="text" name="search" value="{{ request('search') }}" placeholder="Buscar cliente, DNI, cuenta o CBU..."
@@ -233,6 +256,16 @@
                 <option value="doble_cobro_favor" {{ request('resultado') === 'doble_cobro_favor' ? 'selected' : '' }}>Doble Cobro (A Favor)</option>
                 <option value="rechazado" {{ request('resultado') === 'rechazado' ? 'selected' : '' }}>Rechazados</option>
             </select>
+            <select name="fecha_resultado" class="text-xs rounded-lg border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-white py-1.5 px-2.5">
+                <option value="all">Todas las fechas</option>
+                @foreach($resumenPorFecha ?? [] as $rf)
+                    @php
+                        $fKey = $rf->fecha_resultado ? \Carbon\Carbon::parse($rf->fecha_resultado)->format('Y-m-d') : 'sin_fecha';
+                        $fLbl = $rf->fecha_resultado ? \Carbon\Carbon::parse($rf->fecha_resultado)->format('d/m/Y') : 'Sin fecha';
+                    @endphp
+                    <option value="{{ $fKey }}" {{ request('fecha_resultado') === $fKey ? 'selected' : '' }}>{{ $fLbl }} ({{ $rf->cant }})</option>
+                @endforeach
+            </select>
             <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-bold text-xs uppercase cursor-pointer">Filtrar</button>
             <a href="{{ route('bancos.envios.show', $envio->id) }}" class="text-xs text-slate-500 underline ml-1">Limpiar</a>
         </form>
@@ -242,11 +275,18 @@
             <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs border-collapse">
                     <thead class="bg-slate-100 dark:bg-slate-900 text-[10px] uppercase font-black text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                        @php
+                            $sortUrl = fn ($col) => route('bancos.envios.show', array_merge(['envio' => $envio->id], request()->except('page'), [
+                                'sort' => $col,
+                                'direction' => (request('sort') === $col && request('direction', 'desc') === 'desc') ? 'asc' : 'desc',
+                            ]));
+                        @endphp
                         <tr>
                             <th class="py-2 px-3">Cliente / Cuenta</th>
                             <th class="py-2 px-3">Créditos / Cuotas Enviadas</th>
-                            <th class="py-2 px-3 text-right">Importe</th>
-                            <th class="py-2 px-3 text-center">Resultado / Motivo</th>
+                            <th class="py-2 px-3 text-right"><a href="{{ $sortUrl('importe') }}" class="hover:text-indigo-600">Importe ⇅</a></th>
+                            <th class="py-2 px-3 text-center"><a href="{{ $sortUrl('resultado') }}" class="hover:text-indigo-600">Resultado / Motivo ⇅</a></th>
+                            <th class="py-2 px-3 text-center"><a href="{{ $sortUrl('fecha_resultado') }}" class="hover:text-indigo-600">Fecha ⇅</a></th>
                             <th class="py-2 px-3 text-right">Acciones / Imputar</th>
                         </tr>
                     </thead>
@@ -310,6 +350,9 @@
                                     @if($it->fecha_resultado)
                                         <span class="block text-[9px] font-mono text-slate-400">{{ $it->fecha_resultado->format('d/m/Y') }}</span>
                                     @endif
+                                </td>
+                                <td class="py-2 px-3 text-center font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                    {{ $it->fecha_resultado ? $it->fecha_resultado->format('d/m/Y') : '-' }}
                                 </td>
                                 <td class="py-2 px-3 text-right whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1">
