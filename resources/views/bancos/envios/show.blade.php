@@ -178,8 +178,6 @@
                     <form action="{{ route('bancos.envios.importar-devolucion', $envio->id) }}" method="POST" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2">
                         @csrf
                         <input type="file" name="archivo" required class="text-xs flex-1">
-                        <input type="date" name="fecha_resultado" value="{{ date('Y-m-d') }}"
-                               class="text-xs rounded-lg border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-white py-1 px-2">
                         <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase cursor-pointer">
                             📥 Procesar Devolución
                         </button>
