@@ -606,7 +606,7 @@ class MetricasController extends Controller
             ->where('v.fecha', '>=', $fechaDesde . ' 00:00:00')
             ->where('v.fecha', '<=', $fechaHasta . ' 23:59:59');
 
-        if ($sucursalId && $sucursalId !== 'all') {
+        if ($sucursalId && !in_array($sucursalId, ['all', 'todas'], true)) {
             $q->where('v.id_sucursal', (int) $sucursalId);
         }
 

@@ -772,7 +772,7 @@
         const params = new URLSearchParams({
             fecha_desde: @json($fechaDesde ?? now()->format('Y-m-d')),
             fecha_hasta: @json($fechaHasta ?? now()->format('Y-m-d')),
-            sucursal_id: @json($sucursalId ?? 'all'),
+            sucursal_id: @json(request('sucursal', 'todas')),
             filtro_dimension: @json($dimensionVentas ?? 'categoria'),
             filtro_valor: _desgloseValor,
             desglose_por: desglosePor,
