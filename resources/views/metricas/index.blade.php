@@ -711,6 +711,10 @@
                     <span class="text-slate-600 dark:text-slate-300">Descuentos en Cabecera / Bonificaciones:</span>
                     <strong class="font-mono text-rose-600">-$ {{ number_format($metricasVentas['kpis']['total_descuento_cabecera'] ?? 0, 2, ',', '.') }}</strong>
                 </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-700">
+                    <span class="text-slate-600 dark:text-slate-300">Notas de Crédito / Devoluciones:</span>
+                    <strong class="font-mono text-rose-600">-$ {{ number_format(max(0, ($metricasVentas['kpis']['total_descuento'] ?? 0) - ($metricasVentas['kpis']['total_descuento_items'] ?? 0) - ($metricasVentas['kpis']['total_descuento_cabecera'] ?? 0)), 2, ',', '.') }}</strong>
+                </div>
                 <div class="flex justify-between py-2 font-black text-sm">
                     <span>Total Descuentos:</span>
                     <span class="font-mono text-rose-600">-$ {{ number_format($metricasVentas['kpis']['total_descuento'] ?? 0, 2, ',', '.') }}</span>
