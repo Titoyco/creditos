@@ -350,6 +350,15 @@
                                     @if($it->fecha_resultado)
                                         <span class="block text-[9px] font-mono text-slate-400">{{ $it->fecha_resultado->format('d/m/Y') }}</span>
                                     @endif
+                                    @if(is_array($it->historial_devoluciones) && count($it->historial_devoluciones) > 1)
+                                        <div class="mt-1 flex flex-wrap justify-center gap-1">
+                                            @foreach($it->historial_devoluciones as $hd)
+                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono {{ ($hd['resultado'] ?? '') === 'cobrado' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200' }}">
+                                                    {{ !empty($hd['fecha']) ? \Carbon\Carbon::parse($hd['fecha'])->format('d/m') : '-' }}: {{ $hd['codigo'] ?? '-' }}
+                                                </span>
+                                            @endforeach
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="py-2 px-3 text-center font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
                                     {{ $it->fecha_resultado ? $it->fecha_resultado->format('d/m/Y') : '-' }}

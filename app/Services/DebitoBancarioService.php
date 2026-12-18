@@ -1384,6 +1384,21 @@ class DebitoBancarioService
                     $parsed['fecha'] ?? $fechaDefault
                 );
 
+                $hist = is_array($res->historial_devoluciones) ? $res->historial_devoluciones : [];
+                $fechaHist = $parsed['fecha'] ?? $fechaDefault;
+                $codHist = $parsed['codigo'];
+                $resHist = $parsed['es_cobrado'] ? 'cobrado' : 'rechazado';
+                $yaEsta = collect($hist)->contains(fn ($h) => ($h['fecha'] ?? '') === $fechaHist && ($h['codigo'] ?? '') === $codHist);
+                if (!$yaEsta) {
+                    $hist[] = [
+                        'fecha'     => $fechaHist,
+                        'resultado' => $resHist,
+                        'codigo'    => $codHist,
+                        'importe'   => (float) ($parsed['importe'] ?? $res->importe_enviado),
+                    ];
+                    $res->update(['historial_devoluciones' => $hist]);
+                }
+
                 if ($parsed['es_cobrado']) {
                     $stats['cobrados']++;
                     if ((float) $res->importe_a_favor_generado > 0) {

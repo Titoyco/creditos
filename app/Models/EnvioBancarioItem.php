@@ -27,6 +27,7 @@ class EnvioBancarioItem extends Model
         'importe_a_favor_generado',
         'mora_condonada',
         'fecha_resultado',
+        'historial_devoluciones',
         'referencia_externa',
     ];
 
@@ -38,6 +39,7 @@ class EnvioBancarioItem extends Model
         'importe_a_favor_generado' => 'decimal:2',
         'mora_condonada'           => 'decimal:2',
         'fecha_resultado'          => 'date',
+        'historial_devoluciones'   => 'array',
     ];
 
     public const CATALOGO_MOTIVOS = [
