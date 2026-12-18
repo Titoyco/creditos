@@ -1387,27 +1387,59 @@ class DebitoBancarioService
                 }
                 $procesadosIds[$it->id] = true;
 
-                $res = $this->imputarDevolucionItem(
-                    $it,
-                    $parsed['es_cobrado'] ? 'cobrado' : 'rechazado',
-                    $parsed['codigo'],
-                    $parsed['obs'] ?? null,
-                    $parsed['fecha'] ?? $fechaDefault
-                );
+                $res = null;
+                if ($it->resultado === 'rechazado' && !$parsed['es_cobrado']) {
+                    // Ya estaba rechazado y vuelve a venir rechazado: actualizar fecha, motivo e historial sin re-ejecutar transacción pesada
+                    $hist = is_array($it->historial_devoluciones) ? $it->historial_devoluciones : [];
+                    if ($it->fecha_resultado && empty($hist)) {
+                        $hist[] = [
+                            'fecha'     => $it->fecha_resultado->format('Y-m-d'),
+                            'resultado' => 'rechazado',
+                            'codigo'    => $it->codigo_motivo ?: 'RECHAZADO',
+                            'importe'   => (float) $it->importe_enviado,
+                        ];
+                    }
+                    $fechaHist = $parsed['fecha'] ?? $fechaDefault;
+                    $codHist = $parsed['codigo'];
+                    $yaEsta = collect($hist)->contains(fn ($h) => ($h['fecha'] ?? '') === $fechaHist && ($h['codigo'] ?? '') === $codHist);
+                    if (!$yaEsta) {
+                        $hist[] = [
+                            'fecha'     => $fechaHist,
+                            'resultado' => 'rechazado',
+                            'codigo'    => $codHist,
+                            'importe'   => (float) ($parsed['importe'] ?? $it->importe_enviado),
+                        ];
+                    }
+                    $it->update([
+                        'codigo_motivo'          => $codHist,
+                        'motivo_descripcion'     => EnvioBancarioItem::describirMotivo($codHist, $parsed['obs'] ?? null),
+                        'fecha_resultado'        => $fechaHist,
+                        'historial_devoluciones' => $hist,
+                    ]);
+                    $res = $it;
+                } else {
+                    $res = $this->imputarDevolucionItem(
+                        $it,
+                        $parsed['es_cobrado'] ? 'cobrado' : 'rechazado',
+                        $parsed['codigo'],
+                        $parsed['obs'] ?? null,
+                        $parsed['fecha'] ?? $fechaDefault
+                    );
 
-                $hist = is_array($res->historial_devoluciones) ? $res->historial_devoluciones : [];
-                $fechaHist = $parsed['fecha'] ?? $fechaDefault;
-                $codHist = $parsed['codigo'];
-                $resHist = $parsed['es_cobrado'] ? 'cobrado' : 'rechazado';
-                $yaEsta = collect($hist)->contains(fn ($h) => ($h['fecha'] ?? '') === $fechaHist && ($h['codigo'] ?? '') === $codHist);
-                if (!$yaEsta) {
-                    $hist[] = [
-                        'fecha'     => $fechaHist,
-                        'resultado' => $resHist,
-                        'codigo'    => $codHist,
-                        'importe'   => (float) ($parsed['importe'] ?? $res->importe_enviado),
-                    ];
-                    $res->update(['historial_devoluciones' => $hist]);
+                    $hist = is_array($res->historial_devoluciones) ? $res->historial_devoluciones : [];
+                    $fechaHist = $parsed['fecha'] ?? $fechaDefault;
+                    $codHist = $parsed['codigo'];
+                    $resHist = $parsed['es_cobrado'] ? 'cobrado' : 'rechazado';
+                    $yaEsta = collect($hist)->contains(fn ($h) => ($h['fecha'] ?? '') === $fechaHist && ($h['codigo'] ?? '') === $codHist);
+                    if (!$yaEsta) {
+                        $hist[] = [
+                            'fecha'     => $fechaHist,
+                            'resultado' => $resHist,
+                            'codigo'    => $codHist,
+                            'importe'   => (float) ($parsed['importe'] ?? $res->importe_enviado),
+                        ];
+                        $res->update(['historial_devoluciones' => $hist]);
+                    }
                 }
 
                 if ($parsed['es_cobrado']) {

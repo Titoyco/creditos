@@ -289,6 +289,7 @@ class DebitoBancarioController extends Controller
         ]);
 
         try {
+            @set_time_limit(300);
             $contenido = file_get_contents($request->file('archivo')->getRealPath());
             if ($contenido === false || trim($contenido) === '') {
                 return back()->with('error', 'El archivo subido está vacío.');
